@@ -1,5 +1,5 @@
 # Данилайт таргет креативі: 05 (спикер) → 06 дыбысы B-roll үстінде → 07 (спикер, CTA)
-HORMOZI = dict(y_off=0, hook_x=540, hook_y=600, sub_y=335)
+HORMOZI = dict(y_off=0, hook_x=540, hook_y=305, sub_y=1290)   # субтитр төменгі бөлікте
 VIDEOS = {
  1: dict(HORMOZI,
   hook='“ИЩЕТЕ НАДЁЖНОГО ПОСТАВЩИКА СВЕТА?”',
