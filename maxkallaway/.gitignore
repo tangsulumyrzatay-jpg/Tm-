@@ -6,3 +6,5 @@ projects/*/test/
 projects/*/src/
 __pycache__/
 projects/*/build/
+projects/*/out_ready/
+projects/*/music/
