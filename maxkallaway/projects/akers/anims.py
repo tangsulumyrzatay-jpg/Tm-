@@ -2,7 +2,7 @@
 CARD_Y = 470
 KEEP = {'AKERS-STOM', 'Шымкент', 'Рыскулова'}
 GRADIENT = dict(path='assets/gradient.png', crop=(0, 0, 512, 436), h=720, opacity=0.6)
-LOGO = dict(path='assets/logo.png', w=240, y=273, start=3.8)   # хук кезінде жасырын
+LOGO = dict(path='assets/logo.png', w=240, y=273)   # бүкіл видео бойы жоғарғы ортада
 # хук сөздері спикер айтқан сәттен +0,1 с кейін «поп»; words = субтитр токендерінің индекстері
-HOOK2 = dict(lines=[['ОБОРУДОВАНИЕ,'], ['КОТОРОМУ', 'ВЫ', 'ДОВЕРЯЕТЕ']], words=[0, 1, 2, 3], accent=3, y=345, size=52, gap=-34, end=3.8)   # бас үстінде
+HOOK2 = dict(lines=[['ОБОРУДОВАНИЕ,'], ['КОТОРОМУ', 'ВЫ', 'ДОВЕРЯЕТЕ']], words=[0, 1, 2, 3], accent=3, y=383, size=48, gap=-32, end=3.8)   # бас үстінде
 ANIMS = {1: dict(cam=[(32.9, 38.6)], items=[])}
