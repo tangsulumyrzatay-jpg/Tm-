@@ -1,5 +1,5 @@
 # Akers stom: hook → body (озвучка + B-roll) → cta
-LAYOUT = dict(y_off=0, hook_x=540, hook_y=1255, sub_y=350, hook_w=800, hook_off=True)   # субтитр бас үстінде, хук кеуде тұсында
+LAYOUT = dict(y_off=0, hook_x=540, hook_y=1255, sub_y=1290, hook_w=800, hook_off=True)   # субтитр бас үстінде, хук кеуде тұсында
 VIDEOS = {
  1: dict(LAYOUT,
   hook='“СТОМАТОЛОГИЧЕСКОЕ ОБОРУДОВАНИЕ С 2005 ГОДА”',
