@@ -1,0 +1,646 @@
+"""SANROOM акция креативі: H×B×C комбинацияларын рендерлеу.
+
+Қадамдар:
+  python3 build.py prep      # дыбысты тазалау, кесу, Whisper сөз уақыттары, субтитр/хук превью
+  python3 build.py render H1_B1_C1
+"""
+import json
+import math
+import os
+import re
+import subprocess
+import sys
+from difflib import SequenceMatcher
+
+import numpy as np
+import soundfile as sf
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+SRC = f'{ROOT}/src'
+B = f'{ROOT}/build'
+OUT = f'{ROOT}/out'
+FONTS = f'{B}/fonts'
+FPS = 30
+W, H = 1080, 1920
+SAFE = dict(x0=96, x1=984, y0=232, y1=1393)
+TR = 0.4                      # ауысу ұзақтығы
+HOOK_Y = 690                  # хук блогының жоғарғы шегі
+VOICE_GAIN = 2.7              # громкость 270%
+MUSIC_GAIN = 0.15             # музыка 15%
+SUB_DELAY = 0.10              # субтитр сөзден +0,1 с кейін
+
+# ---------------------------------------------------------------- контент
+CLIPS = {
+    'H1': dict(src='IMG_1640', rng=(0.40, 7.45),
+               text='Айна, керамикалық набор және смесительдер, барлығы сыйлыққа! '
+                    'Достар, SANROOM дүкенінде керемет акция басталды!',
+               # (шекара, зум): сөйлем бойынша тұрақты зум, таза кесумен
+               zoom=[(0.0, 1.0), (4.45, 1.2)],
+               hook=[('ТУМБА АЛСАҢЫЗ,', 'w'), ('АЙНА + НАБОР +', 'y'),
+                     ('СМЕСИТЕЛЬ', 'y'), ('СЫЙЛЫҚҚА!', 'red')]),
+    'B1': dict(src='IMG_1641', rng=(0.20, 23.40),
+               text='Ванна бөлмесіне тумба іздеп жүрсеңіз, дәл қазір сатып алатын уақыт! '
+                    'Боялған МДФ тумба сатып алыңыз да, подсветкасы бар айна, керамикалық наборы '
+                    'және латуннан жасалған смесительді сыйлыққа алып кетіңіз! '
+                    'Таңдау көп, бағалары да қолжетімді. '
+                    'Өзіңізге ұнаған модельді таңдасаңыз болды. '
+                    'Сыйлықтар саны шектеулі, үлгеріп қалыңыз! '
+                    'SANROOM сантехникасына келіп, тумбаны сатып алыңыз да, сыйлығыңызды бүгін-ақ алып кетіңіз!',
+               broll=[('Ванна', ['IMG_1659', 'IMG_1648']),
+                      ('Боялған', ['IMG_1643', 'IMG_1661']),
+                      ('подсветкасы', ['IMG_1646']),
+                      ('керамикалық', ['IMG_1658']),
+                      ('латуннан', ['IMG_1660', 'IMG_1644']),
+                      ('Таңдау', ['IMG_1656', 'IMG_1655']),
+                      ('Өзіңізге', ['IMG_1645', 'IMG_1654']),
+                      ('Сыйлықтар', ['IMG_1657', 'IMG_1652']),
+                      ('SANROOM', ['IMG_1650', 'IMG_1653', 'IMG_1647'])]),
+    'C1': dict(src='IMG_1642', rng=(0.0, 2.15),
+               text='Толық ақпарат алу үшін WhatsApp-қа жазыңыз!',
+               zoom=[(0.0, 1.0)], tail=0.7),
+}
+
+
+def sh(cmd, **kw):
+    r = subprocess.run(cmd, shell=isinstance(cmd, str), capture_output=True, text=True, **kw)
+    if r.returncode:
+        print(r.stderr[-3000:])
+        raise SystemExit(f'FAILED: {cmd if isinstance(cmd, str) else " ".join(cmd)}'[:500])
+    return r
+
+
+def snap(t, up=False):
+    return (math.ceil(t * FPS - 1e-6) if up else math.floor(t * FPS + 1e-6)) / FPS
+
+
+def dur(path):
+    return float(sh(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', path]).stdout)
+
+
+# ---------------------------------------------------------------- дыбыс
+DENOISE = 'highpass=f=80,arnndn=m={m}:mix=0.85,afftdn=nf=-30:nr=10,lowpass=f=12000'
+
+
+def clean_source(name):
+    out = f'{B}/{name}_clean.wav'
+    if not os.path.exists(out):
+        sh(['ffmpeg', '-v', 'error', '-y', '-i', f'{SRC}/{name}.MOV', '-vn', '-ac', '1', '-ar', '48000',
+            '-af', DENOISE.format(m=f'{B}/sh.rnnn'), out])
+    return out
+
+
+def speech_regions(wav, lo, hi, thr_db=-38, min_sil=0.18, pad=0.06):
+    """Үнсіздікті алып тастап, сөйлеу аймақтарын қайтарады (кадрға тураланған)."""
+    r = sh(['ffmpeg', '-i', wav, '-af', f'silencedetect=n={thr_db}dB:d={min_sil}', '-f', 'null', '-'])
+    ev = re.findall(r'silence_(start|end): ([0-9.]+)', r.stderr)
+    sil, cur = [], None
+    for k, v in ev:
+        if k == 'start':
+            cur = float(v)
+        else:
+            sil.append((cur, float(v)))
+            cur = None
+    if cur is not None:
+        sil.append((cur, 1e9))
+    regs, t = [], lo
+    for s, e in sil:
+        if s > t:
+            regs.append((t, min(s, hi)))
+        t = max(t, e)
+    if t < hi:
+        regs.append((t, hi))
+    regs = [(max(lo, a - pad), min(hi, b + pad)) for a, b in regs if b - a > 0.08 and a < hi and b > lo]
+    # жақын аймақтарды біріктіру
+    merged = []
+    for a, b in regs:
+        if merged and a - merged[-1][1] < 0.05:
+            merged[-1] = (merged[-1][0], b)
+        else:
+            merged.append((a, b))
+    # ыңылдау: өте қысқа (<0.22 с) бөлек дыбыстар алынады
+    merged = [(a, b) for a, b in merged if b - a >= 0.22]
+    return [(snap(a), snap(b, up=True)) for a, b in merged]
+
+
+def cut_audio(wav, regs, out):
+    a, sr = sf.read(wav, dtype='float32')
+    f = int(0.006 * sr)
+    pieces = []
+    for s, e in regs:
+        p = a[int(round(s * sr)):int(round(e * sr))].copy()
+        ramp = np.linspace(0, 1, f, dtype=np.float32)
+        p[:f] *= ramp
+        p[-f:] *= ramp[::-1]
+        pieces.append(p)
+    y = np.concatenate(pieces)
+    sf.write(out, y, sr)
+    return len(y) / sr
+
+
+# ---------------------------------------------------------------- Whisper + туралау
+_model = None
+
+
+def whisper_words(wav):
+    global _model
+    from faster_whisper import WhisperModel
+    if _model is None:
+        _model = WhisperModel('large-v3', device='cpu', compute_type='int8', cpu_threads=4)
+    a, sr = sf.read(wav, dtype='float32')
+    if sr != 16000:
+        from scipy.signal import resample_poly
+        a = resample_poly(a, 16000, sr).astype(np.float32)
+    segs, _ = _model.transcribe(a, language='kk', word_timestamps=True, beam_size=5,
+                                vad_filter=True, vad_parameters=dict(min_silence_duration_ms=150))
+    return [dict(w=w.word.strip(), s=w.start, e=w.end) for s in segs for w in s.words]
+
+
+def norm(s):
+    return re.sub(r'[^0-9a-zа-яёәғқңөұүһі]', '', s.lower())
+
+
+def align(text, ww, total, onsets):
+    """Бекітілген мәтін сөздеріне Whisper уақытын таратады (әріп деңгейінде туралау)."""
+    words = text.split()
+    wc, wt = [], []          # whisper әріптері және әр әріптің уақыты
+    for w in ww:
+        n = norm(w['w'])
+        for i, ch in enumerate(n):
+            wc.append(ch)
+            wt.append(w['s'] + (w['e'] - w['s']) * i / max(1, len(n)))
+    cc, owner = [], []
+    for k, w in enumerate(words):
+        for ch in norm(w):
+            cc.append(ch)
+            owner.append(k)
+    sm = SequenceMatcher(None, cc, wc, autojunk=False)
+    t_of = {}
+    for blk in sm.get_matching_blocks():
+        for j in range(blk.size):
+            t_of.setdefault(blk.a + j, wt[blk.b + j])
+    starts = [None] * len(words)
+    ci = 0
+    for k, w in enumerate(words):
+        n = len(norm(w))
+        for j in range(ci, ci + n):
+            if j in t_of:
+                # сөздің ішіндегі позициясына түзету
+                starts[k] = t_of[j] - (j - ci) * 0.06
+                break
+        ci += n
+    # жоқ уақыттарды интерполяциялау
+    idx = [k for k, s in enumerate(starts) if s is not None]
+    for k in range(len(words)):
+        if starts[k] is None:
+            prev = max([i for i in idx if i < k], default=None)
+            nxt = min([i for i in idx if i > k], default=None)
+            if prev is None:
+                starts[k] = starts[nxt] - 0.25 * (nxt - k)
+            elif nxt is None:
+                starts[k] = starts[prev] + 0.3 * (k - prev)
+            else:
+                starts[k] = starts[prev] + (starts[nxt] - starts[prev]) * (k - prev) / (nxt - prev)
+    # монотонды + сөйлеу басталуынан ерте емес
+    out = []
+    last = -1
+    for k, w in enumerate(words):
+        s = max(starts[k], last + 0.08, 0)
+        on = [o for o in onsets if o <= s + 0.02]
+        # егер уақыт үнсіздікке түссе, келесі onset-ке жылжытамыз
+        nxt_on = [o for o in onsets if o > s]
+        s = s if _is_voiced(s) else (nxt_on[0] if nxt_on else s)
+        last = s
+        out.append(dict(w=w, s=s))
+    for k in range(len(out)):
+        out[k]['e'] = out[k + 1]['s'] if k + 1 < len(out) else total
+    return out
+
+
+_env = None
+
+
+def _is_voiced(t):
+    e, hop = _env
+    i = int(t / hop)
+    return 0 <= i < len(e) and e[max(0, i - 1):i + 2].max() > 0
+
+
+def voiced_env(wav, thr_db=-40):
+    a, sr = sf.read(wav, dtype='float32')
+    hop = 0.01
+    n = int(len(a) / (sr * hop))
+    fr = a[:n * int(sr * hop)].reshape(n, -1)
+    db = 20 * np.log10(np.sqrt((fr ** 2).mean(1)) + 1e-9)
+    v = (db > thr_db).astype(np.float32)
+    on = [i * hop for i in range(1, n) if v[i] and not v[i - 1]]
+    if v[0]:
+        on = [0.0] + on
+    return (v, hop), on
+
+
+# ---------------------------------------------------------------- CTC forced alignment (MMS)
+TRANSLIT = dict(zip('абвгғдеёжзийкқлмнңоөпрстуұүфхһцчшщъыіьэюя',
+                    ['a','a','b','v','g','g','d','e','yo','zh','z','i','y','k','k','l','m','n','n','o','o','p','r','s','t',
+                     'u','u','u','f','kh','h','ts','ch','sh','shch','','y','i','','e','yu','ya']))
+SPOKEN = {'sanroom': 'sanrum', 'мдф': 'эмдеэф', 'whatsapp-қа': 'уатсапқа'}
+_aligner = None
+
+
+def romanize(word):
+    w = re.sub(r'[,.!?:;]', '', word.lower())
+    w = SPOKEN.get(w, w)
+    return ''.join(TRANSLIT.get(ch, ch if ch.isascii() and ch.isalpha() else '') for ch in w)
+
+
+def ctc_align(wav, text, total):
+    """Әр сөздің нақты басталуы/аяқталуы: MMS CTC + Viterbi (20 мс қадам)."""
+    global _aligner
+    import torch
+    from transformers import AutoTokenizer, Wav2Vec2ForCTC
+    from scipy.signal import resample_poly
+    name = 'MahmoudAshraf/mms-300m-1130-forced-aligner'
+    if _aligner is None:
+        _aligner = (AutoTokenizer.from_pretrained(name), Wav2Vec2ForCTC.from_pretrained(name).eval())
+    tok, model = _aligner
+    a, sr = sf.read(wav, dtype='float32')
+    a = resample_poly(a, 16000, sr).astype(np.float32)
+    a = (a - a.mean()) / (a.std() + 1e-7)
+    with torch.inference_mode():
+        lp = torch.log_softmax(model(torch.from_numpy(a)[None]).logits[0], -1).numpy()
+    T = lp.shape[0]
+    hop = len(a) / 16000 / T
+    words = text.split()
+    voc = tok.get_vocab()
+    ids, owner = [], []
+    for k, w in enumerate(words):
+        for ch in romanize(w):
+            ids.append(voc[ch])
+            owner.append(k)
+    L = len(ids)
+    S = 2 * L + 1
+    lab = [0 if i % 2 == 0 else ids[i // 2] for i in range(S)]
+    NEG = -1e30
+    dp = np.full((T, S), NEG)
+    bp = np.zeros((T, S), np.int8)
+    dp[0, 0] = lp[0, 0]
+    dp[0, 1] = lp[0, lab[1]]
+    em = lp[:, lab]
+    for t in range(1, T):
+        prev = dp[t - 1]
+        c0 = prev
+        c1 = np.concatenate([[NEG], prev[:-1]])
+        c2 = np.concatenate([[NEG, NEG], prev[:-2]])
+        skip_ok = np.array([s % 2 == 1 and s >= 2 and lab[s] != lab[s - 2] for s in range(S)])
+        c2 = np.where(skip_ok, c2, NEG)
+        st = np.stack([c0, c1, c2])
+        bp[t] = st.argmax(0)
+        dp[t] = st.max(0) + em[t]
+    s = S - 1 if dp[-1, S - 1] > dp[-1, S - 2] else S - 2
+    path = [0] * T
+    for t in range(T - 1, -1, -1):
+        path[t] = s
+        s -= int(bp[t, s])
+    first, last = {}, {}
+    for t, s in enumerate(path):
+        if s % 2 == 1:
+            k = owner[s // 2]
+            first.setdefault(k, t)
+            last[k] = t
+    out = []
+    for k, w in enumerate(words):
+        out.append(dict(w=w, s=round(first[k] * hop, 3), e=round((last[k] + 1) * hop, 3)))
+    return out
+
+
+# ---------------------------------------------------------------- prep
+def prep():
+    os.makedirs(B, exist_ok=True)
+    plan = {}
+    for key, c in CLIPS.items():
+        wav = clean_source(c['src'])
+        regs = speech_regions(wav, *c['rng'])
+        cw = f'{B}/{key}_voice.wav'
+        d = cut_audio(wav, regs, cw)
+        global _env
+        _env, onsets = voiced_env(cw)
+        ww = whisper_words(cw)            # тек тексеру үшін (транскрипт)
+        wc = ctc_align(cw, c['text'], d)
+        wa = align(c['text'], ww, d, onsets)
+        # ерте шықпау үшін: CTC мен Whisper бағалауларының кешірегі
+        words, last = [], -1
+        for x, y in zip(wc, wa):
+            st = max(x['s'], y['s'], last + 0.06)
+            words.append(dict(w=x['w'], s=round(st, 3)))
+            last = st
+        for k in range(len(words)):
+            words[k]['e'] = words[k + 1]['s'] if k + 1 < len(words) else max(wc[k]['e'], words[k]['s'] + 0.3)
+        plan[key] = dict(regs=regs, dur=d, words=words, whisper=ww)
+        print(f'{key}: {len(regs)} бөлік, {d:.2f} с')
+        print('   ', ' '.join(f"{w['w']}@{w['s']:.2f}" for w in words))
+    json.dump(plan, open(f'{B}/plan.json', 'w'), ensure_ascii=False, indent=1)
+
+
+# ---------------------------------------------------------------- видео бөліктері
+ENC = ['-c:v', 'libx264', '-preset', 'medium', '-crf', '14', '-pix_fmt', 'yuv420p', '-r', str(FPS), '-an']
+
+
+def crop_filter(z, cx=0.45, cy=0.40):
+    if z == 1.0:
+        return f'scale={W}:{H}:flags=lanczos'
+    return (f'crop=iw/{z}:ih/{z}:(iw-iw/{z})*{cx}:(ih-ih/{z})*{cy},'
+            f'scale={W}:{H}:flags=lanczos')
+
+
+def render_speaker(key, regs, pre=0.0, post=0.0, tail=0.0):
+    c = CLIPS[key]
+    src = f'{SRC}/{c["src"]}.MOV'
+    sdur = dur(src)
+    parts, fl = [], []
+    for i, (s, e) in enumerate(regs):
+        z = [zz for t, zz in c['zoom'] if t <= (s + e) / 2][-1]
+        ee = e + (post if i == len(regs) - 1 else 0) + (tail if i == len(regs) - 1 else 0)
+        ee = min(ee, snap(sdur))
+        extra = (post + tail) - (ee - e) if i == len(regs) - 1 else 0
+        f = f'[0:v]trim={s:.4f}:{ee:.4f},setpts=PTS-STARTPTS,fps={FPS},{crop_filter(z)},setsar=1'
+        if i == 0 and pre:
+            f += f',tpad=start_duration={pre}:start_mode=clone'
+        if extra > 1e-3:
+            f += f',tpad=stop_duration={extra:.4f}:stop_mode=clone'
+        fl.append(f + f'[v{i}]')
+        parts.append(f'[v{i}]')
+    fc = ';'.join(fl) + ';' + ''.join(parts) + f'concat=n={len(parts)}:v=1:a=0[v]'
+    out = f'{B}/{key}_video.mp4'
+    sh(['ffmpeg', '-v', 'error', '-y', '-i', src, '-filter_complex', fc, '-map', '[v]', *ENC, out])
+    return out
+
+
+def render_broll(key, words, length, offset):
+    """offset: дене видеосы дыбыстан offset секунд ерте басталады (ауысу үшін)."""
+    c = CLIPS[key]
+    # бөлімдердің видео-уақыттағы басы
+    marks, wi = [], 0
+    for anchor, clips in c['broll']:
+        while norm(words[wi]['w']) != norm(anchor):
+            wi += 1
+        marks.append((words[wi]['s'] + offset, clips))
+    marks[0] = (0.0, marks[0][1])
+    shots = []
+    for k, (t0, clips) in enumerate(marks):
+        t1 = marks[k + 1][0] if k + 1 < len(marks) else length
+        n = len(clips)
+        for j, name in enumerate(clips):
+            a = snap(t0 + (t1 - t0) * j / n)
+            b = snap(t0 + (t1 - t0) * (j + 1) / n) if not (k + 1 == len(marks) and j + 1 == n) else snap(length, up=True)
+            shots.append((name, b - a))
+    inputs, fl, parts = [], [], []
+    for i, (name, d) in enumerate(shots):
+        src = f'{SRC}/{name}.MOV'
+        sd = dur(src)
+        ss = max(0.0, min(0.35, sd - d - 0.05)) if sd - d < 1.0 else (sd - d) / 2
+        inputs += ['-ss', f'{ss:.3f}', '-t', f'{d + 0.2:.3f}', '-i', src]
+        fl.append(f'[{i}:v]fps={FPS},trim=0:{d:.4f},setpts=PTS-STARTPTS,scale={W}:{H}:flags=lanczos,setsar=1,'
+                  f'tpad=stop_duration=0.2:stop_mode=clone,trim=0:{d:.4f}[v{i}]')
+        parts.append(f'[v{i}]')
+    fc = ';'.join(fl) + ';' + ''.join(parts) + f'concat=n={len(parts)}:v=1:a=0[v]'
+    out = f'{B}/{key}_video.mp4'
+    sh(['ffmpeg', '-v', 'error', '-y', *inputs, '-filter_complex', fc, '-map', '[v]', *ENC, out])
+    print('   B-roll:', ', '.join(f'{n}:{d:.2f}' for n, d in shots))
+    return out
+
+
+# ---------------------------------------------------------------- ауысулар (xfade custom, gbrp)
+def tr_white_scroll():
+    """Ақ whip-скролл: кадр жоғары ұшып, келесісі астынан шығады, ортасында ақ жарқыл + motion blur."""
+    q = '(1-P)'
+    e = f'({q}*{q}*(3-2*{q}))'
+    off = f'({e}*H)'
+    bl = f'(40*sin(PI*{q}))'
+
+    def samp(dy):
+        y = f'clip(Y+{off}+{dy}*{bl},0,2*H-1)'
+        return (f'if(lt({y},H),'
+                f'if(eq(PLANE,0),a0(X,{y}),if(eq(PLANE,1),a1(X,{y}),a2(X,{y}))),'
+                f'if(eq(PLANE,0),b0(X,{y}-H),if(eq(PLANE,1),b1(X,{y}-H),b2(X,{y}-H))))')
+    v = f'(({samp(-1)})+({samp(0)})+({samp(1)}))/3'
+    w = f'(0.92*pow(sin(PI*{q}),1.5))'
+    return f'{v}*(1-{w})+255*{w}'
+
+
+def tr_heat_wave():
+    """Жылу толқыны: көлденең синус-бұрмалау + кроссфейд + аздаған жарқыл."""
+    q = '(1-P)'
+    amp = f'(34*sin(PI*{q}))'
+    dx = f'({amp}*sin(Y/23+{q}*25))'
+    x = f'clip(X+{dx},0,W-1)'
+    a = f'if(eq(PLANE,0),a0({x},Y),if(eq(PLANE,1),a1({x},Y),a2({x},Y)))'
+    b = f'if(eq(PLANE,0),b0({x},Y),if(eq(PLANE,1),b1({x},Y),b2({x},Y)))'
+    m = f'({q}*{q}*(3-2*{q}))'
+    w = f'(0.45*pow(sin(PI*{q}),2))'
+    return f'(({a})*(1-{m})+({b})*{m})*(1-{w})+255*{w}'
+
+
+# ---------------------------------------------------------------- графика
+def font(size, w='ExtraBold'):
+    return ImageFont.truetype(f'{FONTS}/Montserrat-{w}.ttf', size)
+
+
+def make_logo():
+    lg = Image.open(f'{ROOT}/logo_sanroom.png')
+    tw = 420
+    lg = lg.resize((tw, round(lg.height * tw / lg.width)), Image.LANCZOS)
+    # жұқа ақ жарық (фон емес): қара әріптер қою қабырғада оқылсын
+    a = lg.split()[3]
+    glow = Image.new('RGBA', lg.size, (255, 255, 255, 0))
+    glow.putalpha(a.filter(ImageFilter.MaxFilter(5)).filter(ImageFilter.GaussianBlur(6)).point(lambda v: int(v * 0.55)))
+    pad = 20
+    canvas = Image.new('RGBA', (lg.width + 2 * pad, lg.height + 2 * pad), (0, 0, 0, 0))
+    g2 = Image.new('RGBA', canvas.size, (255, 255, 255, 0))
+    g2.paste(glow, (pad, pad))
+    canvas = Image.alpha_composite(canvas, g2)
+    canvas.alpha_composite(lg, (pad, pad))
+    canvas.save(f'{B}/logo_1080.png')
+    return canvas.size, pad
+
+
+def make_hook_png(lines, y_top):
+    img = Image.new('RGBA', (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    maxw = SAFE['x1'] - SAFE['x0'] - 40
+    size = 96
+    while True:
+        f = font(size, 'Black')
+        if all(d.textlength(t, font=f) + 30 <= maxw for t, _ in lines):
+            break
+        size -= 2
+    col = {'w': (255, 255, 255), 'y': (255, 221, 0), 'red': (255, 255, 255)}
+    y = y_top
+    lh = int(size * 1.12)
+    for t, c in lines:
+        tw = d.textlength(t, font=f)
+        x = (W - tw) / 2
+        if c == 'red':
+            bx = [x - 22, y - 4, x + tw + 22, y + lh + 4]
+            d.rounded_rectangle(bx, radius=18, fill=(230, 0, 18))
+            d.text((x, y + 6), t, font=f, fill=col[c])
+            y += lh + 14
+        else:
+            d.text((x, y), t, font=f, fill=col[c], stroke_width=8, stroke_fill=(0, 0, 0))
+            y += lh
+    # көлеңке
+    sh_ = img.split()[3].filter(ImageFilter.GaussianBlur(10)).point(lambda v: int(v * 0.5))
+    shadow = Image.new('RGBA', img.size, (0, 0, 0, 0))
+    shadow.putalpha(sh_)
+    out = Image.new('RGBA', img.size, (0, 0, 0, 0))
+    out.alpha_composite(shadow, (0, 6))
+    out.alpha_composite(img)
+    bb = out.getbbox()
+    assert bb[0] >= SAFE['x0'] and bb[2] <= SAFE['x1'] and bb[1] >= SAFE['y0'] and bb[3] <= SAFE['y1'], bb
+    out.save(f'{B}/hook.png')
+    print(f'   хук: шрифт {size}px, bbox {bb}')
+    return bb
+
+
+# ---------------------------------------------------------------- Hormozi субтитр (ASS)
+SUB_SIZE = 94
+SUB_Y = 1372         # \an2 төменгі шегі (safe y1=1393)
+
+
+def ass_time(t):
+    t = max(0, t)
+    return f'{int(t // 3600)}:{int(t % 3600 // 60):02d}:{t % 60:05.2f}'
+
+
+def chunk_words(words):
+    f = font(SUB_SIZE)
+    maxw = SAFE['x1'] - SAFE['x0'] - 60
+    d = ImageDraw.Draw(Image.new('RGB', (10, 10)))
+    chunks, cur = [], []
+    for w in words:
+        txt = ' '.join(x['w'].upper() for x in cur + [w])
+        if cur and (len(cur) >= 3 or d.textlength(txt, font=f) > maxw):
+            chunks.append(cur)
+            cur = []
+        cur.append(w)
+        if re.search(r'[,.!?]$', w['w']):
+            chunks.append(cur)
+            cur = []
+    if cur:
+        chunks.append(cur)
+    return chunks
+
+
+def make_ass(all_words, end_t):
+    """all_words: финал уақыт сызығындағы сөздер (s, e). Сөз s+0.1-де шығады, айтылып тұрғаны сары."""
+    hdr = f"""[Script Info]
+ScriptType: v4.00+
+PlayResX: {W}
+PlayResY: {H}
+WrapStyle: 2
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Sub,Montserrat ExtraBold,{SUB_SIZE},&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,0,0,0,0,100,100,0,0,1,7,4,2,{SAFE['x0']},{W - SAFE['x1']},0,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+"""
+    ev = []
+    chunks = chunk_words(all_words)
+    for ci, ch in enumerate(chunks):
+        c_end = chunks[ci + 1][0]['s'] + SUB_DELAY if ci + 1 < len(chunks) else end_t
+        c_end = min(c_end, ch[-1]['e'] + SUB_DELAY + 0.6) if ci + 1 < len(chunks) else c_end
+        for k, w in enumerate(ch):
+            t0 = w['s'] + SUB_DELAY
+            t1 = ch[k + 1]['s'] + SUB_DELAY if k + 1 < len(ch) else c_end
+            if t1 - t0 < 0.02:
+                continue
+            toks = []
+            for j, x in enumerate(ch):
+                t = x['w'].upper().replace('{', '').replace('}', '')
+                if j < k:
+                    toks.append(r'{\alpha&H00&\c&HFFFFFF&\fscx100\fscy100}' + t)
+                elif j == k:
+                    pop = r'\t(0,80,\fscx112\fscy112)\t(80,160,\fscx104\fscy104)'
+                    toks.append(r'{\alpha&H00&\c&H00DDFF&' + pop + '}' + t)
+                else:
+                    toks.append(r'{\alpha&HFF&\fscx100\fscy100}' + t)     # әлі айтылмаған: көрінбейді, орны сақталады
+            ev.append(f'Dialogue: 0,{ass_time(t0)},{ass_time(t1)},Sub,,0,0,0,,'
+                      + r'{\an2\pos(' + f'{W // 2},{SUB_Y}' + ')}' + ' '.join(toks))
+    return hdr + '\n'.join(ev) + '\n'
+
+
+# ---------------------------------------------------------------- render
+def render(combo):
+    h, b, c = combo.split('_')
+    plan = json.load(open(f'{B}/plan.json'))
+    P = {k: plan[k] for k in (h, b, c)}
+    half = TR / 2
+    LA, LB, LC = P[h]['dur'], P[b]['dur'], P[c]['dur']
+    tail = CLIPS[c].get('tail', 0.6)
+    print(f'{combo}: hook {LA:.2f} + body {LB:.2f} + cta {LC:.2f} + tail {tail}')
+
+    vh = render_speaker(h, P[h]['regs'], post=half)
+    vb = render_broll(b, P[b]['words'], LB + TR, offset=half)
+    vc = render_speaker(c, P[c]['regs'], pre=half, tail=tail)
+    dh, db_, dc = dur(vh), dur(vb), dur(vc)
+    total = LA + LB + LC + tail
+    print(f'   видео бөліктері: {dh:.3f} {db_:.3f} {dc:.3f}; жалпы {total:.3f}')
+
+    # дауыс: үш бөлік қатар + соңына үнсіздік
+    voice = f'{B}/{combo}_voice.wav'
+    parts = [sf.read(f'{B}/{k}_voice.wav', dtype='float32')[0] for k in (h, b, c)]
+    sr = 48000
+    y = np.concatenate(parts + [np.zeros(int(tail * sr) + sr, np.float32)])
+    sf.write(voice, y, sr)
+
+    # субтитр сөздері финал уақытында
+    allw = []
+    for k, off in ((h, 0), (b, LA), (c, LA + LB)):
+        for w in P[k]['words']:
+            allw.append(dict(w=w['w'], s=w['s'] + off, e=w['e'] + off))
+    ass = f'{B}/{combo}.ass'
+    open(ass, 'w').write(make_ass(allw, LA + LB + LC + 0.5))
+
+    (lw, lh), _ = make_logo()
+    logo_y = SAFE['y0'] - 8           # глоу паддингі есепке алынған (мәтіннің өзі y>=232)
+    hook_bb = make_hook_png(CLIPS[h]['hook'], y_top=HOOK_Y)   # спикердің бетінен төмен (бет y≈280–660)
+
+    off1 = LA + half - TR
+    off2 = LA + LB + half - TR
+    os.makedirs(OUT, exist_ok=True)
+    out = f'{OUT}/{combo}.mp4'
+    fc = (
+        f"[0:v]format=gbrp[a0];[1:v]format=gbrp[a1];[2:v]format=gbrp[a2];"
+        f"[a0][a1]xfade=transition=custom:duration={TR}:offset={off1:.4f}:expr='{tr_white_scroll()}'[x1];"
+        f"[x1][a2]xfade=transition=custom:duration={TR}:offset={off2:.4f}:expr='{tr_heat_wave()}'[x2];"
+        # 4K-детализация ~22% + түсті жақсарту ~22%
+        f"[x2]format=yuv420p,cas=strength=0.22,unsharp=5:5:0.22:3:3:0,"
+        f"eq=contrast=1.06:saturation=1.16:brightness=0.012:gamma=1.02[g];"
+        f"[3:v]format=rgba[lg];[g][lg]overlay=x=(W-w)/2:y={logo_y}[l];"
+        f"[4:v]format=rgba,fade=t=in:st=0:d=0.2:alpha=1,fade=t=out:st={LA - 0.15:.3f}:d=0.15:alpha=1[hk];"
+        f"[l][hk]overlay=0:0:enable='lte(t,{LA:.3f})'[k];"
+        f"[k]subtitles={ass}:fontsdir={FONTS}[v];"
+        # дыбыс: дауыс 270% + лимитер, музыка 15%
+        f"[5:a]aformat=sample_rates=48000:channel_layouts=mono,acompressor=threshold=-20dB:ratio=2.5:attack=5:release=80,"
+        f"volume={VOICE_GAIN},alimiter=limit=0.94:level=disabled,pan=stereo|c0=c0|c1=c0[vo];"
+        f"[6:a]aformat=sample_rates=48000:channel_layouts=stereo,volume={MUSIC_GAIN},"
+        f"afade=t=out:st={total - 1.0:.3f}:d=1.0[mu];"
+        f"[vo][mu]amix=inputs=2:duration=first:normalize=0,atrim=0:{total:.4f},alimiter=limit=0.97:level=disabled[a]"
+    )
+    sh(['ffmpeg', '-v', 'error', '-y', '-i', vh, '-i', vb, '-i', vc,
+        '-loop', '1', '-i', f'{B}/logo_1080.png', '-loop', '1', '-t', f'{LA + 0.1:.3f}', '-i', f'{B}/hook.png',
+        '-i', voice, '-stream_loop', '-1', '-i', f'{ROOT}/audio/music.wav',
+        '-filter_complex', fc, '-map', '[v]', '-map', '[a]', '-t', f'{total:.4f}',
+        '-c:v', 'libx264', '-preset', 'slow', '-crf', '17', '-profile:v', 'high', '-pix_fmt', 'yuv420p',
+        '-r', str(FPS), '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-movflags', '+faststart', out])
+    print('   ->', out, f'{dur(out):.2f} с')
+
+
+if __name__ == '__main__':
+    if sys.argv[1] == 'prep':
+        prep()
+    else:
+        for combo in sys.argv[2:] if sys.argv[1] == 'render' else sys.argv[1:]:
+            render(combo)
