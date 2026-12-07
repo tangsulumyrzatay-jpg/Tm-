@@ -25,7 +25,7 @@ FPS = 30
 W, H = 1080, 1920
 SAFE = dict(x0=96, x1=984, y0=232, y1=1393)
 TR = 0.4                      # ауысу ұзақтығы
-HOOK_Y = 690                  # хук блогының жоғарғы шегі
+HOOK_STRIP = (356, 462)       # хук жолағы: логотип (232–348) пен спикердің басы (≥ ~480) арасы
 VOICE_GAIN = 2.7              # громкость 270%
 SFX_GAIN = 0.55               # дыбыс эффектілері
 SUB_DELAY = 0.10              # субтитр сөзден +0,1 с кейін
@@ -37,8 +37,10 @@ CLIPS = {
                     'Достар, SANROOM дүкенінде керемет акция басталды!',
                # (шекара, зум): сөйлем бойынша тұрақты зум, таза кесумен
                zoom=[(0.0, 1.0), (4.45, 1.2)],
-               hook=[('ТУМБА АЛСАҢЫЗ,', 'w'), ('АЙНА + НАБОР +', 'y'),
-                     ('СМЕСИТЕЛЬ', 'y'), ('СЫЙЛЫҚҚА!', 'red')]),
+               zoom_cy=0.0,      # 1,2x кадр жоғарыдан қиылады: бас төмен түседі, хукқа орын қалады
+               # хук фразалары кезек-кезек ауысады; анкер сөз айтылған соң (+0,1 с) шығады
+               hook=[('ТУМБА АЛСАҢЫЗ,', 'w', None), ('АЙНА + НАБОР', 'y', 'набор'),
+                     ('+ СМЕСИТЕЛЬ', 'y', 'смесительдер'), ('СЫЙЛЫҚҚА!', 'red', 'сыйлыққа')]),
     'B1': dict(src='IMG_1641', rng=(0.20, 23.40),
                text='Ванна бөлмесіне тумба іздеп жүрсеңіз, дәл қазір сатып алатын уақыт! '
                     'Боялған МДФ тумба сатып алыңыз да, подсветкасы бар айна, керамикалық наборы '
@@ -362,7 +364,7 @@ def render_speaker(key, regs, pre=0.0, post=0.0, tail=0.0):
         ee = e + (post if i == len(regs) - 1 else 0) + (tail if i == len(regs) - 1 else 0)
         ee = min(ee, snap(sdur))
         extra = (post + tail) - (ee - e) if i == len(regs) - 1 else 0
-        f = f'[0:v]trim={s:.4f}:{ee:.4f},setpts=PTS-STARTPTS,fps={FPS},{crop_filter(z)},setsar=1'
+        f = f'[0:v]trim={s:.4f}:{ee:.4f},setpts=PTS-STARTPTS,fps={FPS},{crop_filter(z, cy=c.get("zoom_cy", 0.40))},setsar=1'
         if i == 0 and pre:
             f += f',tpad=start_duration={pre}:start_mode=clone'
         if extra > 1e-3:
@@ -467,7 +469,7 @@ def font(size, w='ExtraBold'):
 
 def make_logo():
     lg = Image.open(f'{ROOT}/logo_sanroom.png')
-    tw = 420
+    tw = 330
     lg = lg.resize((tw, round(lg.height * tw / lg.width)), Image.LANCZOS)
     # жұқа ақ жарық (фон емес): қара әріптер қою қабырғада оқылсын
     a = lg.split()[3]
@@ -553,7 +555,44 @@ def chunk_words(words):
     return chunks
 
 
-def make_ass(all_words, end_t):
+HOOK_FONT_MAX = 80
+
+
+def hook_events(phrases, words, end_t):
+    """Хук: бір жолақта фразалар кезек-кезек ауысады (pop-in), адамды жаппайды."""
+    f = font(HOOK_FONT_MAX, 'Black')
+    d = ImageDraw.Draw(Image.new('RGB', (10, 10)))
+    maxw = SAFE['x1'] - SAFE['x0'] - 50
+    size = HOOK_FONT_MAX
+    while any(d.textlength(t, font=font(size, 'Black')) > maxw for t, _, _ in phrases):
+        size -= 2
+    # libass өлшемі = ascent+descent биіктігі; PIL өлшемі = em. Сондықтан түрлендіреміз
+    from fontTools.ttLib import TTFont
+    hh = TTFont(f'{FONTS}/Montserrat-Black.ttf')
+    ratio = (hh['hhea'].ascent - hh['hhea'].descent) / hh['head'].unitsPerEm
+    fs = round(size * ratio)
+    times = []
+    for t, c, anchor in phrases:
+        if anchor is None:
+            times.append(0.0)
+        else:
+            w = next(x for x in words if norm(x['w']) == anchor)
+            times.append(w['s'] + SUB_DELAY)
+    y = sum(HOOK_STRIP) // 2
+    ev = []
+    for i, (t, c, _) in enumerate(phrases):
+        t0, t1 = times[i], times[i + 1] if i + 1 < len(phrases) else end_t
+        style = 'HookRed' if c == 'red' else 'Hook'
+        col = r'\c&H00DDFF&' if c == 'y' else ''
+        fade_out = 150 if i + 1 == len(phrases) else 0
+        tag = (r'{\an5\pos(' + f'{W // 2},{y}' + r')\fs' + str(fs) + col +
+               r'\fad(60,' + str(fade_out) + r')\fscx135\fscy135\t(0,140,\fscx100\fscy100)}')
+        ev.append(f'Dialogue: 1,{ass_time(t0)},{ass_time(t1)},{style},,0,0,0,,{tag}{t}')
+    print(f'   хук: em {size}px (ASS fs {fs}), ' + ', '.join(f'{p[0]}@{t:.2f}' for p, t in zip(phrases, times)))
+    return ev
+
+
+def make_ass(all_words, end_t, extra=()):
     """all_words: финал уақыт сызығындағы сөздер (s, e). Сөз s+0.1-де шығады, айтылып тұрғаны сары."""
     hdr = f"""[Script Info]
 ScriptType: v4.00+
@@ -564,6 +603,8 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Hook,Montserrat Black,{HOOK_FONT_MAX},&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,6,3,5,0,0,0,1
+Style: HookRed,Montserrat Black,{HOOK_FONT_MAX},&H00FFFFFF,&H00FFFFFF,&H001200E6,&H00000000,0,0,0,0,100,100,0,0,3,10,0,5,0,0,0,1
 Style: Sub,Jost KZ,{SUB_SIZE},&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,0,0,0,0,100,100,0,0,1,7,4,2,{SAFE['x0']},{W - SAFE['x1']},0,1
 
 [Events]
@@ -591,7 +632,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                     toks.append(r'{\alpha&HFF&\fscx100\fscy100}' + t)     # әлі айтылмаған: көрінбейді, орны сақталады
             ev.append(f'Dialogue: 0,{ass_time(t0)},{ass_time(t1)},Sub,,0,0,0,,'
                       + r'{\an2\pos(' + f'{W // 2},{SUB_Y}' + ')}' + ' '.join(toks))
-    return hdr + '\n'.join(ev) + '\n'
+    return hdr + '\n'.join(list(extra) + ev) + '\n'
 
 
 # ---------------------------------------------------------------- render
@@ -624,7 +665,7 @@ def render(combo):
         for w in P[k]['words']:
             allw.append(dict(w=w['w'], s=w['s'] + off, e=w['e'] + off))
     ass = f'{B}/{combo}.ass'
-    open(ass, 'w').write(make_ass(allw, LA + LB + LC + 0.5))
+    open(ass, 'w').write(make_ass(allw, LA + LB + LC + 0.5, hook_events(CLIPS[h]['hook'], P[h]['words'], LA)))
 
     # дыбыс эффектілері
     import sfx
@@ -650,9 +691,8 @@ def render(combo):
     sf.write(fxw, fx, sr)
     make_gradient()
 
-    (lw, lh), _ = make_logo()
-    logo_y = SAFE['y0'] - 8           # глоу паддингі есепке алынған (мәтіннің өзі y>=232)
-    hook_bb = make_hook_png(CLIPS[h]['hook'], y_top=HOOK_Y)   # спикердің бетінен төмен (бет y≈280–660)
+    (lw, lh), pad = make_logo()
+    logo_y = SAFE['y0'] - pad          # логотиптің өзі y=232-ден басталады (pad = глоу шеті)
 
     off1 = LA + half - TR
     off2 = LA + LB + half - TR
@@ -667,9 +707,7 @@ def render(combo):
         f"eq=contrast=1.06:saturation=1.16:brightness=0.012:gamma=1.02[g];"
         f"[7:v]format=rgba[gr];[g][gr]overlay=0:0[gg];"
         f"[3:v]format=rgba[lg];[gg][lg]overlay=x=(W-w)/2:y={logo_y}[l];"
-        f"[4:v]format=rgba,fade=t=in:st=0:d=0.2:alpha=1,fade=t=out:st={LA - 0.15:.3f}:d=0.15:alpha=1[hk];"
-        f"[l][hk]overlay=0:0:enable='lte(t,{LA:.3f})'[k];"
-        f"[k]subtitles={ass}:fontsdir={FONTS}[v];"
+        f"[l]subtitles={ass}:fontsdir={FONTS}[v];"
         # дыбыс: дауыс 270% + лимитер, + SFX (музыка жоқ)
         f"[5:a]aformat=sample_rates=48000:channel_layouts=mono,acompressor=threshold=-20dB:ratio=2.5:attack=5:release=80,"
         f"volume={VOICE_GAIN},alimiter=limit=0.94:level=disabled,pan=stereo|c0=c0|c1=c0[vo];"
@@ -677,7 +715,7 @@ def render(combo):
         f"[vo][mu]amix=inputs=2:duration=first:normalize=0,atrim=0:{total:.4f},alimiter=limit=0.97:level=disabled[a]"
     )
     sh(['ffmpeg', '-v', 'error', '-y', '-i', vh, '-i', vb, '-i', vc,
-        '-loop', '1', '-i', f'{B}/logo_1080.png', '-loop', '1', '-t', f'{LA + 0.1:.3f}', '-i', f'{B}/hook.png',
+        '-loop', '1', '-i', f'{B}/logo_1080.png', '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=mono',
         '-i', voice, '-i', fxw, '-loop', '1', '-i', f'{B}/gradient.png',
         '-filter_complex', fc, '-map', '[v]', '-map', '[a]', '-t', f'{total:.4f}',
         '-c:v', 'libx264', '-preset', 'slow', '-crf', '17', '-profile:v', 'high', '-pix_fmt', 'yuv420p',
