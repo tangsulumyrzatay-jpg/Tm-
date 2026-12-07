@@ -39,8 +39,8 @@ CLIPS = {
                zoom=[(0.0, 1.0), (4.45, 1.2)],
                zoom_cy=0.0,      # 1,2x кадр жоғарыдан қиылады: бас төмен түседі, хукқа орын қалады
                # хук фразалары кезек-кезек ауысады; анкер сөз айтылған соң (+0,1 с) шығады
-               hook=[('ТУМБА АЛСАҢЫЗ,', 'w', None), ('АЙНА + НАБОР', 'y', 'набор'),
-                     ('+ СМЕСИТЕЛЬ', 'y', 'смесительдер'), ('СЫЙЛЫҚҚА!', 'red', 'сыйлыққа')]),
+               hook=[('ТУМБА АЛСАҢЫЗ', 'w', None), ('АЙНА + НАБОР', 'y', 'набор'),
+                     ('+ СМЕСИТЕЛЬ', 'y', 'смесительдер'), ('СЫЙЛЫҚҚА', 'red', 'сыйлыққа')]),
     'B1': dict(src='IMG_1641', rng=(0.20, 23.40),
                text='Ванна бөлмесіне тумба іздеп жүрсеңіз, дәл қазір сатып алатын уақыт! '
                     'Боялған МДФ тумба сатып алыңыз да, подсветкасы бар айна, керамикалық наборы '
@@ -524,7 +524,7 @@ def make_hook_png(lines, y_top):
 
 
 # ---------------------------------------------------------------- Hormozi субтитр (ASS)
-SUB_SIZE = 100
+SUB_SIZE = 60
 SUB_Y = 1372         # \an2 төменгі шегі (safe y1=1393)
 
 
@@ -536,23 +536,51 @@ def ass_time(t):
 SUB_FONT = 'JostKZ-ExtraBold.ttf'      # Futura PT ExtraBold-қа ұқсас (Jost + қазақ әріптері)
 
 
+def clean_word(w):
+    """Экранда сөз соңындағы тыныс белгілері көрсетілмейді."""
+    return re.sub(r'[,.!?:;]+$', '', w)
+
+
 def chunk_words(words):
+    """Бір қатарға 2–3 сөз (safe zone еніне сыяды). Әр сөйлем DP арқылы бөлінеді:
+    жалғыз сөзге айыппұл, үтірден кейінгі үзіліске бонус."""
     f = ImageFont.truetype(f'{FONTS}/{SUB_FONT}', SUB_SIZE)
-    maxw = SAFE['x1'] - SAFE['x0'] - 60
+    maxw = SAFE['x1'] - SAFE['x0'] - 40
     d = ImageDraw.Draw(Image.new('RGB', (10, 10)))
-    chunks, cur = [], []
+
+    def fits(ws):
+        return d.textlength(' '.join(clean_word(x['w']).upper() for x in ws), font=f) <= maxw
+
+    def cost(ws):
+        c = {1: 8.0, 2: 1.0, 3: 1.3}[len(ws)]
+        c += sum(0.8 for x in ws[:-1] if x['w'].endswith(','))     # қатар ортасында үтір
+        c -= 0.4 if ws[-1]['w'].endswith(',') else 0
+        return c
+    sents, cur = [], []
     for w in words:
-        txt = ' '.join(x['w'].upper() for x in cur + [w])
-        if cur and (len(cur) >= 3 or d.textlength(txt, font=f) > maxw):
-            chunks.append(cur)
-            cur = []
         cur.append(w)
-        if re.search(r'[,.!?]$', w['w']):
-            chunks.append(cur)
+        if re.search(r'[.!?]$', w['w']):
+            sents.append(cur)
             cur = []
     if cur:
-        chunks.append(cur)
-    return chunks
+        sents.append(cur)
+    out = []
+    for sw in sents:
+        n = len(sw)
+        best = [0.0] + [1e9] * n
+        prev = [0] * (n + 1)
+        for i in range(1, n + 1):
+            for k in (1, 2, 3):
+                if i - k >= 0 and (k == 1 or fits(sw[i - k:i])):
+                    c = best[i - k] + cost(sw[i - k:i])
+                    if c < best[i]:
+                        best[i], prev[i] = c, i - k
+        seg, i = [], n
+        while i > 0:
+            seg.append(sw[prev[i]:i])
+            i = prev[i]
+        out += seg[::-1]
+    return out
 
 
 HOOK_FONT_MAX = 80
@@ -593,7 +621,7 @@ def hook_events(phrases, words, end_t):
 
 
 def make_ass(all_words, end_t, extra=()):
-    """all_words: финал уақыт сызығындағы сөздер (s, e). Сөз s+0.1-де шығады, айтылып тұрғаны сары."""
+    """all_words: финал уақыт сызығындағы сөздер (s, e). Сөз s+0.1-де шығады; анимация жоқ."""
     hdr = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: {W}
@@ -605,7 +633,7 @@ ScaledBorderAndShadow: yes
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
 Style: Hook,Montserrat Black,{HOOK_FONT_MAX},&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,6,3,5,0,0,0,1
 Style: HookRed,Montserrat Black,{HOOK_FONT_MAX},&H00FFFFFF,&H00FFFFFF,&H001200E6,&H00000000,0,0,0,0,100,100,0,0,3,10,0,5,0,0,0,1
-Style: Sub,Jost KZ,{SUB_SIZE},&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,0,0,0,0,100,100,0,0,1,7,4,2,{SAFE['x0']},{W - SAFE['x1']},0,1
+Style: Sub,Jost KZ,{SUB_SIZE},&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,0,0,0,0,100,100,0,0,1,5,3,2,{SAFE['x0']},{W - SAFE['x1']},0,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -622,14 +650,9 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 continue
             toks = []
             for j, x in enumerate(ch):
-                t = x['w'].upper().replace('{', '').replace('}', '')
-                if j < k:
-                    toks.append(r'{\alpha&H00&\c&HFFFFFF&\fscx100\fscy100}' + t)
-                elif j == k:
-                    pop = r'\t(0,80,\fscx112\fscy112)\t(80,160,\fscx104\fscy104)'
-                    toks.append(r'{\alpha&H00&\c&H00DDFF&' + pop + '}' + t)
-                else:
-                    toks.append(r'{\alpha&HFF&\fscx100\fscy100}' + t)     # әлі айтылмаған: көрінбейді, орны сақталады
+                t = clean_word(x['w']).upper().replace('{', '').replace('}', '')
+                # анимациясыз: айтылған сөз ақ, әлі айтылмағаны көрінбейді (орны сақталады, қатар жылжымайды)
+                toks.append((r'{\alpha&H00&}' if j <= k else r'{\alpha&HFF&}') + t)
             ev.append(f'Dialogue: 0,{ass_time(t0)},{ass_time(t1)},Sub,,0,0,0,,'
                       + r'{\an2\pos(' + f'{W // 2},{SUB_Y}' + ')}' + ' '.join(toks))
     return hdr + '\n'.join(list(extra) + ev) + '\n'
