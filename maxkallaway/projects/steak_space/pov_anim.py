@@ -15,8 +15,10 @@ N = int(round(DUR * FPS))
 
 T_PUSH = (0.0, 0.8)       # бетке жақындау
 T_CLOSE = (0.58, 0.8)      # көз жұмылады (қараңғы)
-T_OPEN = (0.8, 1.45)      # көз ашылады — POV
-SEA_START, SEA_SPEED = 0.8, 1.6
+T_OPEN = (0.8, 1.1)       # көз ашылады — POV (су астында)
+T_BREACH = (1.12, 1.4)    # су бетін жарып шығу: су сызығы кадрдан төмен өтеді
+T_DROPS = (1.3, 2.5)      # линзадағы тамшылар ағып кетеді
+SEA_START, SEA_SPEED = 1.1, 1.6
 T_TILT = (3.7, 5.2)       # жоғары қарау: теңіз төмен кетеді, бұлт түседі
 CLOUD_START = 4.0
 T_DARK = (5.35, 6.05)     # бұлттың үстіндегі аспан қараяды
@@ -61,16 +63,71 @@ def xform(img, sc=1.0, ang=0.0, cx=W / 2, cy=H / 2, tx=0.0, ty=0.0, src=None):
     sx, sy = rx / sc + sx0, ry / sc + sy0
     return np.stack([map_coordinates(img[..., k], [sy, sx], order=1, mode='reflect') for k in range(3)], -1)
 
-def sunset_grade(img):
-    """Күндізгі бұлтты күн батқан теңіздің палитрасына келтіру (күлгін-қызғылт)."""
+def sunset_grade(img, keep=0.25):
+    """Алтын түсті күн батуы: көлеңке — терең көк-күлгін, орта — мыс, жарық — алтын."""
     l = img.mean(-1, keepdims=True)
-    lo = np.array([0.16, 0.13, 0.30]); mid = np.array([0.62, 0.42, 0.60]); hi = np.array([1.0, 0.80, 0.74])
-    g = np.where(l < 0.5, lo + (mid - lo) * (l / 0.5), mid + (hi - mid) * ((l - 0.5) / 0.5))
-    return img * 0.25 + g * 0.75
+    lo = np.array([0.03, 0.07, 0.15]); mid = np.array([0.86, 0.46, 0.24]); hi = np.array([1.0, 0.88, 0.62])
+    l = np.clip((l - 0.08) * 1.25, 0, 1)
+    g = np.where(l < 0.5, lo + (mid - lo) * (l / 0.5) ** 1.4, mid + (hi - mid) * np.clip((l - 0.5) / 0.5, 0, 1))
+    return img * keep + g * (1 - keep)
+
+BR = np.random.default_rng(21)
+BUBBLES = [(BR.uniform(0, W), BR.uniform(400, H + 300), BR.uniform(5, 26), BR.uniform(500, 1100), BR.uniform(0, 6.3)) for _ in range(70)]
+DROPS = [(BR.uniform(0, W), BR.uniform(-100, H), BR.uniform(14, 70), BR.uniform(60, 520), BR.uniform(0.7, 1.0)) for _ in range(26)]
+
+def underwater(t, sea):
+    """Су астынан жоғары қарау: жарық су беті, сәулелер, толқынды бұрмалау, көпіршіктер."""
+    ph = t * 3.0
+    dx = 14 * np.sin(YY * 0.012 + ph) + 8 * np.sin(XX * 0.02 - ph * 1.3)
+    dy = 10 * np.sin(XX * 0.015 + ph * 0.8)
+    surf = np.stack([map_coordinates(sea[..., k], [np.clip(YY * 0.45 + dy, 0, H - 1), XX + dx], order=1, mode='reflect') for k in range(3)], -1)
+    surf = blur(surf, 14)
+    g = np.clip(1 - YY / 1500, 0, 1)[..., None]
+    deep = np.array([0.02, 0.10, 0.13]) * (1 - g) + np.array([0.20, 0.42, 0.45]) * g
+    img = deep + surf * np.array([0.55, 0.8, 0.8]) * g ** 1.5
+    rays = (0.5 + 0.5 * np.sin(XX * 0.018 + YY * 0.004 + np.sin(ph) * 1.5)) ** 8 * g[..., 0] ** 2
+    img = img + rays[..., None] * np.array([0.25, 0.35, 0.3])
+    caus = (0.5 + 0.5 * np.sin(XX * 0.05 + 2 * np.sin(YY * 0.03 + ph)) * np.sin(YY * 0.045 + ph * 1.4)) ** 6
+    img = img + caus[..., None] * 0.08 * g
+    # көпіршіктер
+    for (x0, y0, r, v, p0) in BUBBLES:
+        y = y0 - v * (t - 0.8); x = x0 + 12 * math.sin(t * 6 + p0)
+        if y < -40 or y > H + 40: continue
+        y0i, y1i = int(max(y - r - 2, 0)), int(min(y + r + 2, H)); x0i, x1i = int(max(x - r - 2, 0)), int(min(x + r + 2, W))
+        if y1i <= y0i or x1i <= x0i: continue
+        d = np.hypot(XX[y0i:y1i, x0i:x1i] - x, YY[y0i:y1i, x0i:x1i] - y) / r
+        ring = np.exp(-((d - 0.92) / 0.09) ** 2) * 0.55 + np.exp(-(np.hypot(XX[y0i:y1i, x0i:x1i] - x + r * 0.35, YY[y0i:y1i, x0i:x1i] - y + r * 0.35) / (r * 0.18)) ** 2) * 0.9
+        img[y0i:y1i, x0i:x1i] += ring[..., None] * np.array([0.8, 0.95, 1.0])
+    return img
+
+def drops(img, t):
+    """Линзадағы су тамшылары: ішінде кескін аударылып сынады, төмен ағып, кебеді."""
+    k = prog(t, *T_DROPS)
+    if k >= 1 or t < T_DROPS[0]: return img
+    dxm = np.zeros((H, W), np.float32); dym = np.zeros((H, W), np.float32); hl = np.zeros((H, W), np.float32); rimm = np.zeros((H, W), np.float32)
+    life = 1 - ss(k)
+    for (x0, y0, r0, v, keep) in DROPS:
+        r = r0 * (0.4 + 0.6 * life) * keep
+        if r < 4: continue
+        x = x0; y = y0 + v * max(t - T_DROPS[0], 0) ** 1.6
+        y0i, y1i = int(max(y - r * 1.3, 0)), int(min(y + r * 1.3, H)); x0i, x1i = int(max(x - r, 0)), int(min(x + r, W))
+        if y1i <= y0i or x1i <= x0i: continue
+        ex = (XX[y0i:y1i, x0i:x1i] - x) / r; ey = (YY[y0i:y1i, x0i:x1i] - y) / (r * 1.25)
+        d2 = ex ** 2 + ey ** 2
+        m = d2 < 1
+        dxm[y0i:y1i, x0i:x1i] = np.where(m, -ex * r * 1.6, dxm[y0i:y1i, x0i:x1i])
+        dym[y0i:y1i, x0i:x1i] = np.where(m, -ey * r * 1.9, dym[y0i:y1i, x0i:x1i])
+        rimm[y0i:y1i, x0i:x1i] = np.maximum(rimm[y0i:y1i, x0i:x1i], np.where(m, np.clip((d2 - 0.75) / 0.25, 0, 1), 0))
+        hl[y0i:y1i, x0i:x1i] += np.exp(-(((ex + 0.35) ** 2 + (ey + 0.45) ** 2) / 0.02)) * m
+    if not dxm.any(): return img
+    ref = np.stack([map_coordinates(img[..., c], [YY + dym, XX + dxm], order=1, mode='reflect') for c in range(3)], -1)
+    inside = (dxm != 0) | (dym != 0)
+    out = np.where(inside[..., None], ref * (1 - 0.18 * rimm[..., None]) + 0.02, img)
+    return out + hl[..., None] * 0.45 * life
 
 def pov_scene(t):
     """Көздің алдындағы көрініс (теңіз → бұлт → ғарыш)."""
-    sea = clip('sea', t, SEA_START, SEA_SPEED)
+    sea = sunset_grade(clip('sea', t, SEA_START, SEA_SPEED), keep=0.35)
     tl = sio(prog(t, *T_TILT))
     view = sea
     if tl > 0:
@@ -99,8 +156,10 @@ def pov_scene(t):
         view = view * (1 - d) + view * np.array([0.04, 0.04, 0.1]) * d
     # ұшудың сезімі: алға жылжу (баяу үлкею), жеңіл бүйірге еңкею, тербеліс
     fly = prog(t, T_OPEN[0], T_TILT[1])
-    sc = 1.02 + 0.10 * fly
-    ang = math.radians(2.2 * math.sin(t * 1.3) * (1 - prog(t, 5.0, 6.0)))
+    sc = 1.04 + 0.10 * fly
+    # үлгіден өзгеше: бүйірге баяу еңкею (банк) + жеңіл тербеліс
+    bank = 5.0 * math.sin(math.pi * prog(t, 1.4, 3.9))
+    ang = math.radians(bank + 1.5 * math.sin(t * 1.3)) * (1 - prog(t, 5.0, 6.0))
     ty = 7 * math.sin(t * 3.1) * (1 - prog(t, 5.0, 6.0))
     view = xform(view, sc, ang, ty=ty)
     e = ss(prog(t, *T_EARTH))
@@ -114,7 +173,7 @@ def lids(t):
     """Қабақ маскасы: 0 — жабық, 1 — толық ашық."""
     o = sio(prog(t, *T_OPEN))
     if o >= 1: return None
-    ry = 40 + o * 1500; rx = 600 + o * 900
+    ry = 60 + o * 1700; rx = 650 + o * 1000
     d = ((XX - W / 2) / rx) ** 2 + ((YY - H * 0.47) / ry) ** 2
     return np.clip((1 - d) / 0.35, 0, 1)
 
@@ -128,13 +187,24 @@ def render(i):
         grain_k = 0.4
     else:
         view = pov_scene(t)
+        br = prog(t, *T_BREACH)
+        if br < 1:   # су астында → су бетін жарып шығу
+            uw = underwater(t, clip('sea', SEA_START, SEA_START, SEA_SPEED))
+            line = -150 + (H + 300) * sio(br)               # су сызығы жоғарыдан төмен өтеді
+            if br <= 0:
+                view = uw
+            else:
+                wob = 25 * np.sin(XX * 0.01 + t * 9)
+                above = (YY < line + wob)
+                men = np.exp(-((YY - line - wob) / 18) ** 2)
+                view = np.where(above[..., None], view, uw) + men[..., None] * np.array([0.9, 0.95, 1.0]) * 0.8
         o = prog(t, *T_OPEN)
-        if o < 1:   # көз енді ашылды: бұлыңғыр, жарықты, қабақпен
-            view = blur(view, 22 * (1 - ss(o)) ** 1.5, f=4)
-            view = view * (1 + 0.35 * (1 - ss(o)))
-            m = lids(t)
-            view = view * m[..., None]
-        img = view
+        if o < 1:   # көз енді ашылды: бұлыңғыр, қабақпен
+            view = blur(view, 20 * (1 - ss(o)) ** 1.5, f=4)
+            view = view * lids(t)[..., None]
+        view = drops(view, t)
+        fl = math.exp(-((t - 1.3) / 0.09) ** 2) * 0.45     # судан шыққандағы жарқыл
+        img = view + fl
         grain_k = 1.0
     # ауысудағы жарқыл (бұлтқа кіру/шығу), бұлт тұманы
     fog = math.exp(-((t - 4.4) / 0.32) ** 2) * 0.6
