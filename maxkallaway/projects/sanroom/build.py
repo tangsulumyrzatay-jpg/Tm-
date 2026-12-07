@@ -27,7 +27,7 @@ SAFE = dict(x0=96, x1=984, y0=232, y1=1393)
 TR = 0.4                      # ауысу ұзақтығы
 HOOK_Y = 690                  # хук блогының жоғарғы шегі
 VOICE_GAIN = 2.7              # громкость 270%
-MUSIC_GAIN = 0.15             # музыка 15%
+SFX_GAIN = 0.55               # дыбыс эффектілері
 SUB_DELAY = 0.10              # субтитр сөзден +0,1 с кейін
 
 # ---------------------------------------------------------------- контент
@@ -410,34 +410,54 @@ def render_broll(key, words, length, offset):
 
 
 # ---------------------------------------------------------------- ауысулар (xfade custom, gbrp)
-def tr_white_scroll():
-    """Ақ whip-скролл: кадр жоғары ұшып, келесісі астынан шығады, ортасында ақ жарқыл + motion blur."""
+def _pix(src, x, y):
+    return f'if(eq(PLANE,0),{src}0({x},{y}),if(eq(PLANE,1),{src}1({x},{y}),{src}2({x},{y})))'
+
+
+def tr_zoom_flash(n=6):
+    """Zoom-punch: кадр радиалды бұлыңғырлықпен ішке кіреді, ақ жарқыл, келесі кадр үлкейген күйден орнына түседі."""
     q = '(1-P)'
-    e = f'({q}*{q}*(3-2*{q}))'
-    off = f'({e}*H)'
-    bl = f'(40*sin(PI*{q}))'
+    k = f'sin(PI*{q})'
 
-    def samp(dy):
-        y = f'clip(Y+{off}+{dy}*{bl},0,2*H-1)'
-        return (f'if(lt({y},H),'
-                f'if(eq(PLANE,0),a0(X,{y}),if(eq(PLANE,1),a1(X,{y}),a2(X,{y}))),'
-                f'if(eq(PLANE,0),b0(X,{y}-H),if(eq(PLANE,1),b1(X,{y}-H),b2(X,{y}-H))))')
-    v = f'(({samp(-1)})+({samp(0)})+({samp(1)}))/3'
-    w = f'(0.92*pow(sin(PI*{q}),1.5))'
-    return f'{v}*(1-{w})+255*{w}'
+    def side(src, u):
+        s = f'(1+0.9*pow({u},2))'
+        acc = []
+        for j in range(n):
+            sj = f'({s}*(1+{j}*0.028*{k}))'
+            x = f'clip(W/2+(X-W/2)/{sj},0,W-1)'
+            y = f'clip(H/2+(Y-H/2)/{sj},0,H-1)'
+            acc.append(_pix(src, x, y))
+        return '((' + ')+('.join(acc) + f'))/{n}'
+    v = f'if(lt({q},0.5),{side("a", f"(2*{q})")},{side("b", f"(2-2*{q})")})'
+    w = f'(0.9*pow({k},5))'
+    return f'({v})*(1-{w})+255*{w}'
 
 
-def tr_heat_wave():
-    """Жылу толқыны: көлденең синус-бұрмалау + кроссфейд + аздаған жарқыл."""
+def tr_whip_pan(n=16):
+    """Whip-pan: жылдам көлденең сырғу, бағыт бойынша motion blur, аздаған жарық."""
     q = '(1-P)'
-    amp = f'(34*sin(PI*{q}))'
-    dx = f'({amp}*sin(Y/23+{q}*25))'
-    x = f'clip(X+{dx},0,W-1)'
-    a = f'if(eq(PLANE,0),a0({x},Y),if(eq(PLANE,1),a1({x},Y),a2({x},Y)))'
-    b = f'if(eq(PLANE,0),b0({x},Y),if(eq(PLANE,1),b1({x},Y),b2({x},Y)))'
-    m = f'({q}*{q}*(3-2*{q}))'
-    w = f'(0.45*pow(sin(PI*{q}),2))'
-    return f'(({a})*(1-{m})+({b})*{m})*(1-{w})+255*{w}'
+    e = f'if(lt({q},0.5),4*pow({q},3),1-pow(-2*{q}+2,3)/2)'
+    off = f'(({e})*W)'
+    spread = f"(60*sin(PI*{q}))"
+    acc = []
+    for j in range(n):
+        dx = f'({(j - (n - 1) / 2) / ((n - 1) / 2):.4f}*{spread})'
+        x = f'clip(X+{off}+{dx},0,2*W-1)'
+        acc.append(f'if(lt({x},W),{_pix("a", x, "Y")},{_pix("b", f"{x}-W", "Y")})')
+    v = '((' + ')+('.join(acc) + f'))/{n}'
+    w = f'(0.22*pow(sin(PI*{q}),2))'
+    return f'({v})*(1-{w})+255*{w}'
+
+
+def make_gradient(y0=1040, strength=0.82):
+    """Астыңғы бөлікке қара градиент (мөлдірден қараға), субтитр оқылуы үшін."""
+    a = np.zeros((H, W), np.float32)
+    yy = np.arange(H)
+    t = np.clip((yy - y0) / (H - y0), 0, 1)
+    a[:] = (strength * (t * t * (3 - 2 * t)) ** 0.9)[:, None]
+    img = np.zeros((H, W, 4), np.uint8)
+    img[..., 3] = (a * 255).astype(np.uint8)
+    Image.fromarray(img, 'RGBA').save(f'{B}/gradient.png')
 
 
 # ---------------------------------------------------------------- графика
@@ -502,7 +522,7 @@ def make_hook_png(lines, y_top):
 
 
 # ---------------------------------------------------------------- Hormozi субтитр (ASS)
-SUB_SIZE = 94
+SUB_SIZE = 100
 SUB_Y = 1372         # \an2 төменгі шегі (safe y1=1393)
 
 
@@ -511,8 +531,11 @@ def ass_time(t):
     return f'{int(t // 3600)}:{int(t % 3600 // 60):02d}:{t % 60:05.2f}'
 
 
+SUB_FONT = 'JostKZ-ExtraBold.ttf'      # Futura PT ExtraBold-қа ұқсас (Jost + қазақ әріптері)
+
+
 def chunk_words(words):
-    f = font(SUB_SIZE)
+    f = ImageFont.truetype(f'{FONTS}/{SUB_FONT}', SUB_SIZE)
     maxw = SAFE['x1'] - SAFE['x0'] - 60
     d = ImageDraw.Draw(Image.new('RGB', (10, 10)))
     chunks, cur = [], []
@@ -541,7 +564,7 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Sub,Montserrat ExtraBold,{SUB_SIZE},&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,0,0,0,0,100,100,0,0,1,7,4,2,{SAFE['x0']},{W - SAFE['x1']},0,1
+Style: Sub,Jost KZ,{SUB_SIZE},&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,0,0,0,0,100,100,0,0,1,7,4,2,{SAFE['x0']},{W - SAFE['x1']},0,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -603,6 +626,30 @@ def render(combo):
     ass = f'{B}/{combo}.ass'
     open(ass, 'w').write(make_ass(allw, LA + LB + LC + 0.5))
 
+    # дыбыс эффектілері
+    import sfx
+    fx = np.zeros((int((total + 1) * sr), 2), np.float32)
+    sfx.place(fx, sfx.pop(), 0.02, 0.8)
+    for tc in (LA, LA + LB):                               # ауысу ортасы = дауыс шекарасы
+        sfx.place(fx, sfx.whoosh(0.6), tc - 0.3, 1.0)
+    for i, w in enumerate(allw):
+        nw = norm(w['w'])
+        if nw == 'сыйлыққа':                                # «сыйлыққа» деген соң
+            t_end = min(w['e'], w['s'] + 0.62)
+            sfx.place(fx, sfx.ding(), t_end - 0.02, 1.0)
+            print(f'   SFX ding {t_end:.2f}')
+        if nw == 'шектеулі':
+            t0 = w['s']
+            t1 = next(x['e'] for x in allw[i:] if norm(x['w']) == 'қалыңыз')
+            sfx.place(fx, sfx.tick_tock(t1 - t0 + 0.2), t0, 0.7)
+            print(f'   SFX tick {t0:.2f}-{t1:.2f}')
+        if nw.startswith('whatsapp'):
+            sfx.place(fx, sfx.notify(), w['s'] + SUB_DELAY, 0.9)
+            print(f'   SFX notify {w["s"]:.2f}')
+    fxw = f'{B}/{combo}_sfx.wav'
+    sf.write(fxw, fx, sr)
+    make_gradient()
+
     (lw, lh), _ = make_logo()
     logo_y = SAFE['y0'] - 8           # глоу паддингі есепке алынған (мәтіннің өзі y>=232)
     hook_bb = make_hook_png(CLIPS[h]['hook'], y_top=HOOK_Y)   # спикердің бетінен төмен (бет y≈280–660)
@@ -613,25 +660,25 @@ def render(combo):
     out = f'{OUT}/{combo}.mp4'
     fc = (
         f"[0:v]format=gbrp[a0];[1:v]format=gbrp[a1];[2:v]format=gbrp[a2];"
-        f"[a0][a1]xfade=transition=custom:duration={TR}:offset={off1:.4f}:expr='{tr_white_scroll()}'[x1];"
-        f"[x1][a2]xfade=transition=custom:duration={TR}:offset={off2:.4f}:expr='{tr_heat_wave()}'[x2];"
+        f"[a0][a1]xfade=transition=custom:duration={TR}:offset={off1:.4f}:expr='{tr_zoom_flash()}'[x1];"
+        f"[x1][a2]xfade=transition=custom:duration={TR}:offset={off2:.4f}:expr='{tr_whip_pan()}'[x2];"
         # 4K-детализация ~22% + түсті жақсарту ~22%
         f"[x2]format=yuv420p,cas=strength=0.22,unsharp=5:5:0.22:3:3:0,"
         f"eq=contrast=1.06:saturation=1.16:brightness=0.012:gamma=1.02[g];"
-        f"[3:v]format=rgba[lg];[g][lg]overlay=x=(W-w)/2:y={logo_y}[l];"
+        f"[7:v]format=rgba[gr];[g][gr]overlay=0:0[gg];"
+        f"[3:v]format=rgba[lg];[gg][lg]overlay=x=(W-w)/2:y={logo_y}[l];"
         f"[4:v]format=rgba,fade=t=in:st=0:d=0.2:alpha=1,fade=t=out:st={LA - 0.15:.3f}:d=0.15:alpha=1[hk];"
         f"[l][hk]overlay=0:0:enable='lte(t,{LA:.3f})'[k];"
         f"[k]subtitles={ass}:fontsdir={FONTS}[v];"
-        # дыбыс: дауыс 270% + лимитер, музыка 15%
+        # дыбыс: дауыс 270% + лимитер, + SFX (музыка жоқ)
         f"[5:a]aformat=sample_rates=48000:channel_layouts=mono,acompressor=threshold=-20dB:ratio=2.5:attack=5:release=80,"
         f"volume={VOICE_GAIN},alimiter=limit=0.94:level=disabled,pan=stereo|c0=c0|c1=c0[vo];"
-        f"[6:a]aformat=sample_rates=48000:channel_layouts=stereo,volume={MUSIC_GAIN},"
-        f"afade=t=out:st={total - 1.0:.3f}:d=1.0[mu];"
+        f"[6:a]aformat=sample_rates=48000:channel_layouts=stereo,volume={SFX_GAIN}[mu];"
         f"[vo][mu]amix=inputs=2:duration=first:normalize=0,atrim=0:{total:.4f},alimiter=limit=0.97:level=disabled[a]"
     )
     sh(['ffmpeg', '-v', 'error', '-y', '-i', vh, '-i', vb, '-i', vc,
         '-loop', '1', '-i', f'{B}/logo_1080.png', '-loop', '1', '-t', f'{LA + 0.1:.3f}', '-i', f'{B}/hook.png',
-        '-i', voice, '-stream_loop', '-1', '-i', f'{ROOT}/audio/music.wav',
+        '-i', voice, '-i', fxw, '-loop', '1', '-i', f'{B}/gradient.png',
         '-filter_complex', fc, '-map', '[v]', '-map', '[a]', '-t', f'{total:.4f}',
         '-c:v', 'libx264', '-preset', 'slow', '-crf', '17', '-profile:v', 'high', '-pix_fmt', 'yuv420p',
         '-r', str(FPS), '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-movflags', '+faststart', out])
