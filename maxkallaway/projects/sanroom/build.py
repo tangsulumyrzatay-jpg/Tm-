@@ -61,6 +61,7 @@ CLIPS = {
     'C1': dict(src='IMG_1642', rng=(0.0, 2.42),
                keep_tail=True,      # «жазыңыз» соңғы «-з» (2,16–2,34 с) әлсіз: үнсіздік деп кесілмейді
                denoise_mix=0.6,     # жұмсағырақ шу тазалау, соңғы дыбыс жұтылмасын
+               tail_boost=(2.10, 2.0),  # кесілген дыбыстағы 2,10 с-тан соңына дейін ×2 (+6 dB): «-з» анық естілсін
                text='Толық ақпарат алу үшін WhatsApp-қа жазыңыз!',
                zoom=[(0.0, 1.0)], tail=0.6),
 }
@@ -140,6 +141,16 @@ def cut_audio(wav, regs, out):
     y = np.concatenate(pieces)
     sf.write(out, y, sr)
     return len(y) / sr
+
+
+def boost_tail(wav, t0, gain, ramp=0.03):
+    a, sr = sf.read(wav, dtype='float32')
+    g = np.ones(len(a), np.float32)
+    i = int(t0 * sr)
+    r = int(ramp * sr)
+    g[i:i + r] = np.linspace(1, gain, r)
+    g[i + r:] = gain
+    sf.write(wav, np.clip(a * g, -1, 1), sr)
 
 
 # ---------------------------------------------------------------- Whisper + туралау
@@ -328,6 +339,8 @@ def prep():
             regs[-1] = (regs[-1][0], snap(c['rng'][1], up=True))
         cw = f'{B}/{key}_voice.wav'
         d = cut_audio(wav, regs, cw)
+        if c.get('tail_boost'):
+            boost_tail(cw, *c['tail_boost'])
         global _env
         _env, onsets = voiced_env(cw)
         ww = whisper_words(cw)            # тек тексеру үшін (транскрипт)
