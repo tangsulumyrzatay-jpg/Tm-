@@ -40,7 +40,8 @@ CLIPS = {
                zoom_cy=0.0,      # 1,2x кадр жоғарыдан қиылады: бас төмен түседі, хукқа орын қалады
                # хук фразалары кезек-кезек ауысады; анкер сөз айтылған соң (+0,1 с) шығады
                hook=[('ЖАҢА ТУМБАЛАР', 'w', None), ('ЭЛЬЗА • ЭЛИНА • БЕЛЛА', 'y', 'эльза'),
-                     ('80 / 100 СМ', 'red', 'тумбалары')]),
+                     ('80 / 100 СМ', 'red', 'тумбалары')],
+               hook_hold=2.4),   # соңғы фраза ауысудан кейін де 2,4 с тұрады (B-roll үстінде)
     'B1': dict(src='IMG_1676', rng=(0.40, 21.75),
                text='Барлығының 80 және 100-дік размерлері бар. '
                     'Пеналымен бірге полный комплект болып келеді. '
@@ -773,7 +774,7 @@ def render(combo):
         for w in P[k]['words']:
             allw.append(dict(w=w['w'], s=w['s'] + off, e=w['e'] + off))
     ass = f'{B}/{combo}.ass'
-    open(ass, 'w').write(make_ass(allw, LA + LB + LC + 0.5, hook_events(CLIPS[h]['hook'], P[h]['words'], LA)))
+    open(ass, 'w').write(make_ass(allw, LA + LB + LC + 0.5, hook_events(CLIPS[h]['hook'], P[h]['words'], LA + CLIPS[h].get('hook_hold', 0.0))))
 
     # дыбыс эффектілері
     import sfx
