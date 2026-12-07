@@ -58,9 +58,11 @@ CLIPS = {
                       ('Өзіңізге', ['IMG_1645', 'IMG_1654']),
                       ('Сыйлықтар', ['IMG_1657', 'IMG_1652']),
                       ('SANROOM', ['IMG_1650', 'IMG_1653', 'IMG_1647'])]),
-    'C1': dict(src='IMG_1642', rng=(0.0, 2.15),
+    'C1': dict(src='IMG_1642', rng=(0.0, 2.42),
+               keep_tail=True,      # «жазыңыз» соңғы «-з» (2,16–2,34 с) әлсіз: үнсіздік деп кесілмейді
+               denoise_mix=0.6,     # жұмсағырақ шу тазалау, соңғы дыбыс жұтылмасын
                text='Толық ақпарат алу үшін WhatsApp-қа жазыңыз!',
-               zoom=[(0.0, 1.0)], tail=0.7),
+               zoom=[(0.0, 1.0)], tail=0.6),
 }
 
 
@@ -84,11 +86,11 @@ def dur(path):
 DENOISE = 'highpass=f=80,arnndn=m={m}:mix=0.85,afftdn=nf=-30:nr=10,lowpass=f=12000'
 
 
-def clean_source(name):
-    out = f'{B}/{name}_clean.wav'
+def clean_source(name, mix=0.85):
+    out = f'{B}/{name}_clean{"" if mix == 0.85 else f"_m{mix}"}.wav'
     if not os.path.exists(out):
         sh(['ffmpeg', '-v', 'error', '-y', '-i', f'{SRC}/{name}.MOV', '-vn', '-ac', '1', '-ar', '48000',
-            '-af', DENOISE.format(m=f'{B}/sh.rnnn'), out])
+            '-af', DENOISE.format(m=f'{B}/sh.rnnn').replace('mix=0.85', f'mix={mix}'), out])
     return out
 
 
@@ -320,8 +322,10 @@ def prep():
     os.makedirs(B, exist_ok=True)
     plan = {}
     for key, c in CLIPS.items():
-        wav = clean_source(c['src'])
+        wav = clean_source(c['src'], c.get('denoise_mix', 0.85))
         regs = speech_regions(wav, *c['rng'])
+        if c.get('keep_tail'):
+            regs[-1] = (regs[-1][0], snap(c['rng'][1], up=True))
         cw = f'{B}/{key}_voice.wav'
         d = cut_audio(wav, regs, cw)
         global _env
