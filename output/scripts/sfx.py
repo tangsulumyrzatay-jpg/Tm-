@@ -69,7 +69,7 @@ add(sparkle(1.0, 7, 2093), TOTAL - 1.3, 0.18)
 t = 0
 for i, (_, _, d) in enumerate(VIDEO[:-1]):
     t += d
-    add(whoosh(0.42, i % 2 == 0), t - 0.21, 0.16)
+    add(whoosh(0.42, i % 2 == 0), t - 0.06, 0.16)
 # badges & keywords
 a30 = EVENTS['badge30'][0]; add(pop(1100), a30, 0.35); add(cha_ching(), a30 + 0.05, 0.22)
 add(pop(800), EVENTS['badge41'][0], 0.35)
