@@ -84,7 +84,7 @@ def text_img(text, font, size, col, stroke=(0, 0, 0), sw=7, glow_col=None):
     return Image.alpha_composite(out, im)
 
 HL = ('30%', 'ТЕГІН', '4+1', '5-сін', '12 айға', 'WhatsApp')
-SUB_IMGS = [(a, b, text_img(t, F_SUB, 88, (255, 222, 70, 255) if any(k in t for k in HL) else (255, 255, 255, 255),
+SUB_IMGS = [(a, b, text_img(t, F_SUB, 74, (255, 222, 70, 255) if any(k in t for k in HL) else (255, 255, 255, 255),
                             glow_col=(255, 190, 60, 110) if any(k in t for k in HL) else None))
             for a, b, t in SUBS]
 
