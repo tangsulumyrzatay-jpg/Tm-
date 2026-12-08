@@ -115,7 +115,7 @@ B30 = badge([('-30%', F_RUBIK, 150, WHITE), ('ЖЕҢІЛДІК', F_RUBIK_B, 50, 
             (215, 25, 40, 255), w=500, h=290)
 B41 = badge([('4+1', F_SEYMOUR, 92, WHITE), ('АКЦИЯ', F_OSWALD, 50, (255, 235, 160, 255))],
             (25, 95, 205, 255), w=330, h=230, radius=50)
-BWA = badge([('WhatsApp-қа жазыңыз', F_OSWALD, 70, WHITE)], (37, 180, 90, 255), w=720, h=150, radius=75)
+BWA = badge([('WhatsApp-қа жазыңыз', F_OSWALD, 62, WHITE)], (37, 180, 90, 255), w=640, h=130, radius=65)
 SUB_Y = 1500
 
 def fade(t, a, b, f=0.45):
@@ -161,5 +161,5 @@ for n in range(N):
         fr.alpha_composite(with_alpha(s, k), (int(x - s.width / 2), int(y - s.height / 2)))
     pop(B30, 'badge30', W / 2, 330)     # above the presenter's head
     pop(B41, 'badge41', 870, 320)
-    pop(BWA, 'whatsapp', W / 2, 1730)
+    pop(BWA, 'whatsapp', W / 2, 235)
     out.write(fr.tobytes())

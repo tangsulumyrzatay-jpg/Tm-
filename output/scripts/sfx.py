@@ -66,10 +66,10 @@ def notify():
 add(sparkle(1.2), 0.0, 0.22)
 add(sparkle(1.0, 7, 2093), TOTAL - 1.3, 0.18)
 # whooshes on every cut
-t = 0
-for i, (_, _, d) in enumerate(VIDEO[:-1]):
-    t += d
-    add(whoosh(0.42, i % 2 == 0), t - 0.06, 0.16)
+from edl import SECTIONS
+body1_end = SECTIONS['body'][0] + 6.98
+for k, t in enumerate((SECTIONS['body'][0], body1_end, SECTIONS['cta'][0])):   # only section transitions
+    add(whoosh(0.5, k % 2 == 0), t - 0.1, 0.22)
 # badges & keywords
 a30 = EVENTS['badge30'][0]; add(pop(1100), a30, 0.35); add(cha_ching(), a30 + 0.05, 0.22)
 add(pop(800), EVENTS['badge41'][0], 0.35)
