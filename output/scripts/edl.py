@@ -25,8 +25,6 @@ VIDEO = [
     ('2591', 0.30, 1.60),            # "жаңарған интерьермен"
     # CTA
     ('1808', 0.00, 3.30),
-    # END CARD
-    ('8226', 0.20, END_CARD),
 ]
 
 # subtitles: (start, end, text) in timeline seconds; offsets per audio segment
@@ -55,7 +53,6 @@ EVENTS = {
     'badge30': (O1 + 5.10, O2),            # big -30% badge
     'badge41': (O2 + 0.80, O2 + 7.10),     # 4+1 badge
     'whatsapp': (O4 + 1.90, O4 + 3.30),
-    'endcard': (O4 + 3.30, TOTAL),
 }
 if __name__ == '__main__':
     print(json.dumps(dict(total=TOTAL, voice=VOICE, subs=SUBS, events=EVENTS), ensure_ascii=False))
