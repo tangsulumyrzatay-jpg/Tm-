@@ -25,6 +25,7 @@ FPS = 30
 W, H = 1080, 1920
 SAFE = dict(x0=96, x1=984, y0=232, y1=1393)
 TR = 0.4                      # ауысу ұзақтығы
+BROLL_ZOOM = 1.25             # B-roll тұрақты жақындату: бос қабырға/еден азаяды
 HOOK_STRIP = (356, 462)       # хук жолағы: логотип (232–348) пен спикердің басы (≥ ~480) арасы
 VOICE_GAIN = 2.7              # громкость 270%
 SFX_GAIN = 0.55               # дыбыс эффектілері
@@ -49,7 +50,15 @@ CLIPS = {
                     'Өзіңізге ұнаған модельді таңдасаңыз болды. '
                     'Сыйлықтар саны шектеулі, үлгеріп қалыңыз! '
                     'SANROOM сантехникасына келіп, тумбаны сатып алыңыз да, сыйлығыңызды бүгін-ақ алып кетіңіз!',
-               broll=[('Ванна', ['IMG_1659', 'IMG_1648']),
+               # баяуырақ: әр кадр ~2–3,6 с (бұрын 1,0–1,9 с), 9 кадр
+               broll=[('Ванна', ['IMG_1659']),
+                      ('Боялған', ['IMG_1643']),
+                      ('подсветкасы', ['IMG_1657']),      # жарығы бар айна + керамикалық набор бір кадрда
+                      ('латуннан', ['IMG_1660']),
+                      ('Таңдау', ['IMG_1656']),
+                      ('Өзіңізге', ['IMG_1645']),
+                      ('Сыйлықтар', ['IMG_1652']),
+                      ('SANROOM', ['IMG_1650', 'IMG_1653'])]),
                       ('Боялған', ['IMG_1643', 'IMG_1661']),
                       ('подсветкасы', ['IMG_1646']),
                       ('керамикалық', ['IMG_1658']),
@@ -418,7 +427,7 @@ def render_broll(key, words, length, offset):
         sd = dur(src)
         ss = max(0.0, min(0.35, sd - d - 0.05)) if sd - d < 1.0 else (sd - d) / 2
         inputs += ['-ss', f'{ss:.3f}', '-t', f'{d + 0.2:.3f}', '-i', src]
-        fl.append(f'[{i}:v]fps={FPS},trim=0:{d:.4f},setpts=PTS-STARTPTS,scale={W}:{H}:flags=lanczos,setsar=1,'
+        fl.append(f'[{i}:v]fps={FPS},trim=0:{d:.4f},setpts=PTS-STARTPTS,crop=iw/{BROLL_ZOOM}:ih/{BROLL_ZOOM}:(iw-iw/{BROLL_ZOOM})/2:(ih-ih/{BROLL_ZOOM})*0.55,scale={W}:{H}:flags=lanczos,setsar=1,'
                   f'tpad=stop_duration=0.2:stop_mode=clone,trim=0:{d:.4f}[v{i}]')
         parts.append(f'[v{i}]')
     fc = ';'.join(fl) + ';' + ''.join(parts) + f'concat=n={len(parts)}:v=1:a=0[v]'
