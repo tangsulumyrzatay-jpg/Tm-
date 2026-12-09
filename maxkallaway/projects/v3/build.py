@@ -707,7 +707,7 @@ def hook_events(phrases, words, end_t):
         if anchor is None:
             times.append(0.0)
         else:
-            w = next(x for x in words if norm(x['w']) == anchor)
+            w = next(x for x in words if norm(x['w']) == norm(anchor))
             times.append(w['s'] + SUB_DELAY)
     y = sum(HOOK_STRIP) // 2
     ev = []
