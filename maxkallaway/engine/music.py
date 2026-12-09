@@ -129,3 +129,76 @@ def make_v3(dur, a_end, b_end, seed=11):
     fo = int(1.6*SR); mix[-fo:] *= np.linspace(1, 0, fo) ** 1.5
     fi = int(0.05*SR); mix[:fi] *= np.linspace(0, 1, fi)
     return mix / np.abs(mix).max() * 0.6, dict(bpm=round(60/beat, 1), bar=bar, b_t=b_t)
+
+# ───────── v4: 3 бөлек трек (хук / боди / CTA), әрқайсысы өз темпімен, шекарада қысқа кроссфейд ─────────
+CH.update(D7=[50, 54, 57, 60], Em=[52, 55, 59], Dm7=[50, 53, 57, 60])
+ROOT.update(D7=38, Em=40, Dm7=38)
+def _arp_pluck(f, dur):
+    t = np.arange(int(dur*SR))/SR
+    s = sum(np.sin(2*np.pi*f*k*t)/k for k in (1, 3, 5, 7))   # квадрат-тәрізді
+    return s * np.exp(-t*9) * env(len(t), 0.003, 0.03) * 0.6
+def _track(n_bars, bpm, beats_per_bar, chords, mel, style, rng):
+    beat = 60/bpm; bar = beat*beats_per_bar; n = int((n_bars*bar + 3)*SR)
+    T = {k: np.zeros(n) for k in ('drum', 'bass', 'keys', 'lead', 'pad', 'jing')}
+    def add(k, sig, t, g=1.0):
+        i = max(0, int(t*SR)); j = min(n, i+len(sig))
+        if j > i: T[k][i:j] += sig[:j-i]*g
+    kick, hat = _kick(), _hat(rng)
+    for b in range(n_bars):
+        t = b*bar; ch = chords[b % len(chords)]
+        if style == 'hook':      # драйв: 4/4 kick, clap 2&4, offbeat hat, 8-лік октава бас, арпеджио
+            for q in range(4):
+                add('drum', kick, t+q*beat, 1.0); add('drum', hat, t+(q+.5)*beat, 0.35)
+                if q in (1, 3): add('drum', _clap(rng), t+q*beat, 0.45)
+            for e in range(8): add('bass', _bass(note(ROOT[ch] + (12 if e % 2 else 0)), beat*0.55), t+e*beat/2, 0.75)
+            for e in range(16): add('keys', _arp_pluck(note(CH[ch][e % 3] + 24 + (12 if e % 4 == 3 else 0)), beat*0.4), t+e*beat/4, 0.28)
+            for q in (0, 2.5): [add('lead', _epiano(note(m+12), beat*1.0), t+q*beat, 0.30) for m in CH[ch]]
+        elif style == 'body':    # мереке: kick 1&3, clap 2&4, сылдырмақ 16-лық, бас, epiano offbeat
+            for q in range(4):
+                if q in (0, 2): add('drum', kick, t+q*beat, 0.8)
+                if q in (1, 3): add('drum', _clap(rng), t+q*beat, 0.3)
+                add('drum', hat, t+(q+.5)*beat, 0.2)
+                [add('keys', _epiano(note(m+12), beat*0.6), t+(q+.5)*beat, 0.22) for m in CH[ch]]
+            for q in (0, 1, 2, 3): add('bass', _bass(note(ROOT[ch] + (7 if q % 2 else 0)), beat*0.9), t+q*beat, 0.75)
+        else:                    # cta 3/4: вальс бас + аккорд, соңғы аккорд созылады
+            last = b == n_bars-1
+            add('bass', _bass(note(ROOT[ch]), bar if last else beat*0.9), t, 0.8)
+            if not last:
+                for q in (1, 2): [add('keys', _epiano(note(m+12), beat*0.8), t+q*beat, 0.25) for m in CH[ch]]
+                add('drum', kick, t, 0.6)
+            else:
+                [add('keys', _epiano(note(m+12), bar*2), t, 0.35) for m in CH[ch]]; add('drum', kick, t, 0.7)
+        add('pad', pad([note(m) for m in CH[ch]], bar+0.8), t, 1.0)
+        for off, m, d in (mel[b] if b < len(mel) else []):
+            add('lead', bell(note(m), max(0.5, d*beat+0.5), 0.9), t+off*beat); add('lead', bell(note(m+12), 0.5, 0.22), t+off*beat)
+        nj = 16 if style != 'cta' else 12
+        for s16 in range(nj):
+            L = int(0.06*SR); nz = np.diff(np.diff(rng.standard_normal(L), prepend=0), prepend=0)
+            add('jing', nz*np.exp(-np.arange(L)/SR*55)*(1.0 if s16 % 4 == 2 else 0.45), t+s16*beat/4, {'hook': 0.6, 'body': 1.4, 'cta': 1.2}[style])
+    w = {'hook': (0.6, 0.5, 0.45, 0.35, 0.2, 0.05), 'body': (0.5, 0.45, 0.35, 0.45, 0.28, 0.06), 'cta': (0.4, 0.45, 0.35, 0.5, 0.35, 0.06)}[style]
+    mix = sum(wi*T[k] for wi, k in zip(w, ('drum', 'bass', 'keys', 'lead', 'pad', 'jing')))
+    return mix / (np.sqrt((mix[:int(n_bars*bar*SR)]**2).mean()) + 1e-9)   # RMS бойынша теңестіру
+JB10 = [[(0,76,1),(1,76,1),(2,76,2)], [(0,76,1),(1,76,1),(2,76,2)], [(0,76,1),(1,79,1),(2,72,1.5),(3.5,74,.5)], [(0,76,4)],
+        [(0,77,1),(1,77,1),(2,77,1.5),(3.5,77,.5)], [(0,77,1),(1,76,1),(2,76,1),(3,76,.5),(3.5,76,.5)],
+        [(0,76,1),(1,74,1),(2,74,1),(3,76,1)], [(0,74,2),(2,79,2)], [(0,79,1),(1,79,1),(2,77,1),(3,74,1)], [(0,72,4)]]
+WISH = [[(2,67,.5),(2.5,67,.5)], [(0,69,1),(1,74,1),(2,71,1)], [(0,72,3)], []]
+# «…and a hap-py New Year» (3/4): G G | A D | B→C — шешуші C ≈ CTA басынан 1,75 с кейін
+WISH_CTA = [[(0,67,.5),(.5,67,.5),(1,69,1),(2,74,1)], [(0,71,.5),(.5,72,2.5)], []]
+def make_v4(dur, a_end, b_end, seed=21):
+    rng = np.random.default_rng(seed); np.random.seed(seed)
+    secs = [('hook', 0.0, a_end, 128.0, 4, ['Am', 'F', 'C', 'G'], [[]]),
+            ('body', a_end, b_end, None, 4, ['C', 'C', 'C', 'C', 'F', 'C', 'D7', 'G', 'G7', 'C'], JB10),
+            ('cta', b_end, dur, 120.0, 3, ['Dm7', 'C', 'C'], WISH_CTA)]
+    out = np.zeros(int(dur*SR)); info = {}
+    for name, t0, t1, bpm, bpb, chords, mel in secs:
+        L = t1 - t0
+        if bpm is None: bpm = 4*10*60/L                     # боди: дәл 10 такт
+        bar = 60/bpm*bpb; nb = int(np.ceil(L/bar))
+        tr = _track(nb, bpm, bpb, chords, mel, name, rng)
+        i0 = int(t0*SR); seg = tr[:min(len(tr), len(out)-i0)]
+        if name != 'cta':
+            k = int(min(len(seg), (t1-t0+0.10)*SR)); seg = seg[:k].copy(); fo = int(0.16*SR); seg[-fo:] *= np.linspace(1, 0, fo)
+        fi = int(0.02*SR); seg[:fi] *= np.linspace(0, 1, fi)
+        out[i0:i0+len(seg)] += seg; info[name] = round(bpm, 1)
+    fo = int(1.2*SR); out[-fo:] *= np.linspace(1, 0, fo)**1.5
+    return out/np.abs(out).max()*0.6, info

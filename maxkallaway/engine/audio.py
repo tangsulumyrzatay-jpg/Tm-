@@ -27,15 +27,16 @@ def build(edit, S, events, out_wav, sections=None):
     ln = f"loudnorm=I=-14:TP=-1.5:LRA=9:measured_I={j['input_i']}:measured_TP={j['input_tp']}:measured_LRA={j['input_lra']}:measured_thresh={j['input_thresh']}:offset={j['target_offset']}:linear=true"
     subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', f'{S}/mix_voice_c.wav', '-af', ln + ',aresample=48000', f'{S}/mix_voice.wav'], check=True)
     vo, _ = sf.read(f'{S}/mix_voice.wav'); vo = np.pad(vo, (0, max(0, n-len(vo))))[:n]
-    if sections: m, minfo = music.make_v3(T.dur, *sections); print('music', minfo, flush=True)
+    if sections: m, minfo = music.make_v4(T.dur, *sections); print('music', minfo, flush=True)
     else: m = music.make(T.dur)
     m = np.pad(m, (0, max(0, n - len(m))))[:n]
-    m = m * 10**((-30 - lufs_np(m)) / 20)       # музыка ≈ -30 LUFS (дауыстан ~16 дБ төмен)
+    m = m * 10**((-29 - lufs_np(m)) / 20)       # музыка ≈ -29 LUFS (дауыстан ~15 дБ төмен)
     fx = np.zeros(n)
     for t, k in events:
         s = sfx.KIND[k](); i = int(t*SR); j2 = min(n, i+len(s)); fx[i:j2] += s[:j2-i]
     fx *= 10**(-20/20)
     mix = vo + m + fx
+    fe = int(0.25*SR); mix[-fe:] *= np.linspace(1, 0, fe)   # соңғы 0,25 с жұмсақ fade
     pk = np.abs(mix).max()
     if pk > 0.89: mix *= 0.89/pk
     sf.write(out_wav, mix.astype(np.float32), SR, subtype='FLOAT')

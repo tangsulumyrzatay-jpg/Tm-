@@ -37,4 +37,20 @@ def jingle(d=0.55):
         i = int(R.random()**1.6*(n-3000)); L = int(0.03*SR); b = sosfilt(hp, R.standard_normal(L))*np.exp(-_t(0.03)*120)
         b += 0.4*np.sin(2*np.pi*(6000+3000*R.random())*_t(0.03))*np.exp(-_t(0.03)*150); s[i:i+L] += b[:n-i]
     s *= np.exp(-np.linspace(0, 3, n)); return s/np.abs(s).max()*0.3
-KIND = dict(pop=pop, click=click, ding=ding, whoosh=whoosh, kaching=kaching, sparkle=sparkle, jingle=jingle)
+def _mar(f, d=0.35):
+    t = _t(d); return (np.sin(2*np.pi*f*t) + 0.35*np.sin(2*np.pi*4*f*t)*np.exp(-t*40)) * np.exp(-t*14)
+def num():   # сан айтылғанда: маримба, екі нота жоғары
+    s = np.zeros(int(0.45*SR)); a = _mar(1046.5); b = _mar(1568.0); s[:len(a)] += a; i = int(0.07*SR); s[i:i+len(b)] += b[:len(s)-i]
+    return s/np.abs(s).max()*0.38
+def success():   # сөйлем соңы (қатысасыз): үш нота аккорды
+    s = np.zeros(int(1.0*SR))
+    for k, f in enumerate((1046.5, 1318.5, 1568.0)):
+        b = _bell(f, 0.9, 5.5, 1.0, 2.0); i = int(k*0.06*SR); s[i:i+len(b)] += b[:len(s)-i]
+    return s/np.abs(s).max()*0.32
+def chime():   # финал: қоңырау аккорды + сылдырмақ
+    s = np.zeros(int(1.8*SR))
+    for f in (1046.5, 1318.5, 1568.0, 2093.0):
+        b = _bell(f, 1.8, 2.2, 1.4, 3.5); s[:len(b)] += b
+    j = jingle(0.6); s[:len(j)] += j*2.0
+    return s/np.abs(s).max()*0.32
+KIND = dict(num=num, success=success, chime=chime, pop=pop, click=click, ding=ding, whoosh=whoosh, kaching=kaching, sparkle=sparkle, jingle=jingle)

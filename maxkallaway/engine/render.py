@@ -277,13 +277,29 @@ def main(edit, S, out_mp4, test_frames=None):
         if sc['kind'] != 'broll': continue
         if E.SCENES[i][0] == ('IMG_3062', 12.97): sfx_ev.append((sh('жүлделеріміз'), 'sparkle'))
         else: sfx_ev.append((max(0, sc['T0'] - 0.12), 'whoosh'))
-    prize_T = T.out('IMG_3062', 12.97)
+    cta_T = [p for p in T.pieces if p['kind'] == 'cam'][-1]['T0']
+    # v4: блоктар арасы жеңіл push-ауысу (1→2→боди→CTA), 0,30 с, блюр/зум жоқ
+    TRANS = [p['T0'] for p in T.pieces[1:] if p['kind'] == 'cam' or p['T0'] == vo_T0]
+    TD = 0.30
+    sfx_ev = [e for e in sfx_ev if not (e[1] == 'whoosh' and any(abs(e[0] + 0.12 - b) < 0.05 for b in TRANS))]
+    sfx_ev += [(b - 0.17, 'whoosh') for b in TRANS]
+    # v4: сандар және сөйлем соңы
+    sfx_ev += [(sh('6-шы'), 'num'), (sh('25-ші'), 'num'), (sh('50 000'), 'num')]
+    sfx_ev = [(t, k) if k != 'kaching' else (sh('теңгеден'), k) for t, k in sfx_ev]
+    def w_end(text, clip=None):
+        ws = [w for w in T.words if w['text'] == text and (clip is None or w['clip'] == clip)][0]; i = T.words.index(ws)
+        nxt = T.words[i + 1]['T'] if i + 1 < len(T.words) else T.dur
+        return min(nxt, ws['T'] + 0.6) + 0.02
+    sfx_ev = [e for e in sfx_ev if not (e[1] == 'pop' and abs(e[0] - t_sm) < 0.01)]   # pill: тек «num»
+    sfx_ev += [(w_end('достар!'), 'pop'), (w_end('оңай'), 'pop'), (w_end('қатысасыз'), 'success'),
+               (sh('алыңыз') - 0.05, 'chime')]
+    sfx_ev.sort()
     logo = top_logo(f'{S}/logo_v3.png'); logo_xy = (540 - logo.width // 2, 250)
     grad = bottom_gradient()
     subs = subtitle_groups(T, E, F)
     wav = out_mp4 + '.wav'
     if test_frames is None:
-        info = audio.build(edit, S, sfx_ev, wav, sections=(vo_T0, prize_T)); print('audio', info, flush=True)
+        info = audio.build(edit, S, sfx_ev, wav, sections=(vo_T0, cta_T)); print('audio', info, flush=True)
     segs = []
     for p in T.pieces:
         if p['kind'] == 'cam': segs.append(dict(kind='cam', clip=p['clip'], a=p['a'], T0=p['T0'], T1=p['T1'], zoom=p['zoom']))
@@ -298,27 +314,56 @@ def main(edit, S, out_mp4, test_frames=None):
                                 '-i', wav, '-map', '0:v', '-map', '1:a', '-c:v', 'libx264', '-preset', 'slow', '-crf', '16', '-pix_fmt', 'yuv420p',
                                 '-profile:v', 'high', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709',
                                 '-c:a', 'aac', '-b:a', '320k', '-ar', '48000', '-shortest', '-movflags', '+faststart', out_mp4], stdin=subprocess.PIPE)
+    def vf_for(sg):
+        c = sg['clip']; src = f"{S}/{E.SRC.get(c, 'dl2')}/{c}.MOV"
+        gp = vio.grade_params(src, f'{S}/grade/{c}.json')
+        vf = vio.geom(sg['zoom'], E.CROP_Y.get(c, 0.42)) + ',' + vio.grade_vf(gp) + vio.ENHANCE
+        if sg['kind'] == 'anim': vf += ',eq=brightness=-0.06:saturation=0.9'   # карточка алдыңғы планда оқылу үшін фон сәл күңгірт
+        return src, vf
+    hook_clips = (H_['big_at'][0], H_['small_at'][0])
+    def seg_at(t): return next(s for s in segs if s['T0'] - 1e-6 <= t < s['T1'] + 1e-6)
+    def layer(sg, Tm, hook_on):
+        src, vf = vf_for(sg)
+        fr = next(vio.raw_frames(src, max(0.0, sg['a'] + Tm - sg['T0']), 0.15, vf), None)
+        if fr is None: fr = next(vio.raw_frames(src, max(0.0, sg['a'] + Tm - sg['T0'] - 0.3), 0.15, vf))
+        im = Image.fromarray(fr).convert('RGBA')
+        if hook_on and Tm >= t_big - 0.2:
+            for e in hook: e.draw(im, Tm)
+        if sg['kind'] == 'anim':
+            for e in sg['sc']['els']: e.draw(im, Tm)
+        return im
     cur = None; gen = None; last = None; outs = {}
     for k in frames:
         Tm = k / FPS
-        sg = next(s for s in segs if s['T0'] - 1e-6 <= Tm < s['T1'] + 1e-6)
-        if cur is not sg or test_frames is not None:
-            c = sg['clip']; src = f"{S}/{E.SRC.get(c, 'dl2')}/{c}.MOV"
-            gp = vio.grade_params(src, f'{S}/grade/{c}.json')
-            vf = vio.geom(sg['zoom'], E.CROP_Y.get(c, 0.42)) + ',' + vio.grade_vf(gp) + vio.ENHANCE
-            if sg['kind'] == 'anim': vf += ',eq=brightness=-0.06:saturation=0.9'   # карточка алдыңғы планда оқылу үшін фон сәл күңгірт
-            off = Tm - sg['T0'] if test_frames is not None else 0
-            gen = vio.raw_frames(src, sg['a'] + off, sg['T1'] - sg['T0'] - off + 0.2, vf); cur = sg; last = None
-        fr = next(gen, None)
-        if fr is None: fr = last
-        last = fr
-        base = Image.fromarray(fr).convert('RGBA')
-        if sg['kind'] == 'cam' and sg['clip'] in (H_['big_at'][0], H_['small_at'][0]) and t_big - 0.2 <= Tm < hook_end:
-            for e in hook: e.draw(base, Tm)
-            mp = f'{S}/masks/{k:05d}.png'
-            if os.path.exists(mp): base = Image.composite(Image.fromarray(fr).convert('RGBA'), base, Image.open(mp))
-        if sg['kind'] == 'anim':
-            for e in sg['sc']['els']: e.draw(base, Tm)
+        sg = seg_at(Tm)
+        tb = next((b for b in TRANS if b - TD / 2 <= Tm < b + TD / 2), None)
+        if tb is not None:
+            so, si = seg_at(tb - 1e-3), seg_at(tb + 1e-3)
+            both = so['kind'] == 'cam' and si['kind'] == 'cam' and so['clip'] in hook_clips and si['clip'] in hook_clips
+            lo = layer(so, Tm, so['kind'] == 'cam' and so['clip'] in hook_clips and not both)
+            li = layer(si, Tm, si['kind'] == 'cam' and si['clip'] in hook_clips and not both)
+            x = (Tm - (tb - TD / 2)) / TD; pp = x * x * (3 - 2 * x)
+            base = Image.new('RGBA', (W, H), (0, 0, 0, 255))
+            base.paste(li, (int(round((1 - pp) * W)), 0))
+            if pp < 1: base.paste(lo.crop((int(round(pp * W)), 0, W, H)), (0, 0))
+            if both:
+                for e in hook: e.draw(base, Tm)
+            cur = None
+        else:
+            if cur is not sg or test_frames is not None:
+                src, vf = vf_for(sg)
+                off = max(0.0, Tm - sg['T0'])
+                gen = vio.raw_frames(src, sg['a'] + off, sg['T1'] - sg['T0'] - off + 0.2, vf); cur = sg; last = None
+            fr = next(gen, None)
+            if fr is None: fr = last
+            last = fr
+            base = Image.fromarray(fr).convert('RGBA')
+            if sg['kind'] == 'cam' and sg['clip'] in hook_clips and t_big - 0.2 <= Tm < hook_end:
+                for e in hook: e.draw(base, Tm)
+                mp = f'{S}/masks/{k:05d}.png'
+                if os.path.exists(mp): base = Image.composite(Image.fromarray(fr).convert('RGBA'), base, Image.open(mp))
+            if sg['kind'] == 'anim':
+                for e in sg['sc']['els']: e.draw(base, Tm)
         base.alpha_composite(grad)
         base.alpha_composite(logo, logo_xy)
         draw_subs(base, subs, Tm)
