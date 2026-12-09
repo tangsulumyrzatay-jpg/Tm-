@@ -28,6 +28,7 @@ def build(edit, S, events, out_wav):
     subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', f'{S}/mix_voice_c.wav', '-af', ln + ',aresample=48000', f'{S}/mix_voice.wav'], check=True)
     vo, _ = sf.read(f'{S}/mix_voice.wav'); vo = np.pad(vo, (0, max(0, n-len(vo))))[:n]
     m = music.make(T.dur)
+    m = np.pad(m, (0, max(0, n - len(m))))[:n]
     m = m * 10**((-31 - lufs_np(m)) / 20)       # музыка ≈ -31 LUFS (дауыстан ~17 дБ төмен)
     fx = np.zeros(n)
     for t, k in events:
