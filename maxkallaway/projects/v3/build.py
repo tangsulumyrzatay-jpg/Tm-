@@ -24,8 +24,8 @@ FONTS = f'{B}/fonts'
 FPS = 30
 W, H = 1080, 1920
 SAFE = dict(x0=96, x1=984, y0=232, y1=1393)
-TR = 0.4                      # ауысу ұзақтығы
-HOOK_STRIP = (356, 462)       # хук жолағы: логотип (232–348) пен спикердің басы (≥ ~480) арасы
+TR = 0.6                      # ауысу ұзақтығы
+HOOK_STRIP = (356, 540)       # хук жолағы: логотип (232–348) пен спикердің басы (≥ ~480) арасы
 VOICE_GAIN = 2.7              # громкость 270%
 SFX_GAIN = 0.55               # дыбыс эффектілері
 SUB_DELAY = 0.10              # субтитр сөзден +0,1 с кейін
@@ -37,11 +37,11 @@ BROLL_CY = 0.08              # сушилкалар кадрдың жоғарғ�
 
 CLIPS = {
     'H1': dict(src='1', rng=(0.0, 2.8),
-               text='85-тің емес, 65-тің!',
+               text='85 мың емес, 65 мың!',
                zoom=[(0.0, 1.0)], zoom_cy=0.0,
-               hook=[('85 МЫҢ ТЕҢГЕ ОРНЫНА', 'w', None), ('65 МЫҢ ТЕҢГЕ!', 'red', '65-тің')],
+               hook=[('PLATINUM ЭЛЕКТР\\NСУШИЛКАЛАРҒА АКЦИЯ', 'red', None)],
                intro='I1', hook_hold=1.2,
-               fix={0: 0.08, 1: 0.58, 2: 1.22}),          # сөз уақытын қолмен түзету (дауыс уақыты, с)
+               fix={0: 0.08, 1: 0.32, 2: 0.58, 3: 1.22, 4: 1.48}),          # сөз уақытын қолмен түзету (дауыс уақыты, с)
     'I1': dict(src='2', rng=(0.0, 5.5),
                text='Достар, SANROOM-да Platinum электр сушилкаларға керемет акция жүріп жатыр!',
                zoom=[(0.0, 1.0), ('керемет', 1.2)], zoom_cy=0.0,
@@ -53,13 +53,14 @@ CLIPS = {
                     'қазір акциямен небәрі 65 мың теңге! '
                     'Яғни, бір сушилкадан 20 мың теңге үнемдейсіз! '
                     'Өзіңізге қажетті размерді таңдап, тиімді бағамен алып кетуге асығыңыз!',
-               broll=[('Материалы', ['IMG_3093']),
-                      ('Магнитпен', ['IMG_3094']),
-                      ('50-ден', ['IMG_3078', 'IMG_3074']),
-                      ('Мысалы', ['IMG_3095', 'IMG_3075']),
-                      ('бұрынғы', ['IMG_3107', 'IMG_3093@2.2']),
-                      ('Яғни', ['IMG_3077']),
-                      ('Өзіңізге', ['IMG_3076', 'IMG_3109@3.0'])],
+               # тек сушилка көрінетін кадрлар; 'IMG@a-b' = клиптің a–b с бөлігі, 'r' = кері ойнату.
+               # кадрлар ұзағырақ, баяулатылған (minterpolate)
+               broll=[('Материалы', ['IMG_3093@0-2.1']),
+                      ('50-ден', ['IMG_3078']),
+                      ('Мысалы', ['IMG_3095']),
+                      ('бұрынғы', ['IMG_3094']),
+                      ('Яғни', ['IMG_3093@2.1-4.15']),
+                      ('Өзіңізге', ['IMG_3078@r'])],
                # мәтін айтылғаннан сәл өзгеше: айтылған жерлерге қолмен тураланған
                fix={12: 5.12, 20: 9.0, 21: 9.82, 27: 12.55, 28: 12.75, 29: 12.97, 30: 13.35, 31: 13.62,
                     32: 14.08, 33: 14.45, 34: 14.75, 35: 15.0, 39: 16.8, 40: 17.08, 41: 17.3}),
@@ -69,7 +70,7 @@ CLIPS = {
                zoom=[(0.0, 1.0)], tail=0.6),
 }
 # дыбыс эффектілері: (сөз, эффект)
-SFX_RULES = [('акция', 'ding'), ('65-тің', 'ding'), ('whatsapp', 'notify')]
+SFX_RULES = [('акция', 'ding'), ('65', 'ding'), ('whatsapp', 'notify')]
 
 
 def sh(cmd, **kw):
@@ -483,19 +484,25 @@ def render_broll(key, words, length, offset):
             shots.append((name, b - a))
     inputs, fl, parts = [], [], []
     for i, (name, d) in enumerate(shots):
-        name, _, at = name.partition('@')
+        name, _, spec = name.partition('@')
         src = f'{BSRC}/{name}.MOV'
         sd = dur(src)
-        sp = max(1.0, (d + 0.08) / (sd - 0.05))          # клип қысқа болса, сәл баяулатамыз (≤1,3x)
-        need = d / sp
-        ss = max(0.0, min(0.35, sd - need - 0.05)) if sd - need < 1.0 else (sd - need) / 2
-        if at:
-            ss = min(float(at), max(0.0, sd - need - 0.05))
-        inputs += ['-ss', f'{ss:.3f}', '-t', f'{need + 0.2:.3f}', '-i', src]
+        rev = spec == 'r'
+        a0, a1 = (float(x) for x in spec.split('-')) if spec and not rev else (0.0, sd - 0.04)
+        avail = a1 - a0
+        sp = max(1.0, (d + 0.1) / avail)                 # кадр ұзақ болса баяулатамыз
+        need = min(avail, d / sp + 0.05)
+        inputs += ['-ss', f'{a0:.3f}', '-t', f'{need:.3f}', '-i', src]
         z = BROLL_ZOOM
-        fl.append(f'[{i}:v]setpts=(PTS-STARTPTS)*{sp:.4f},fps={FPS},trim=0:{d:.4f},setpts=PTS-STARTPTS,'
-                  f'crop=iw/{z}:ih/{z}:(iw-iw/{z})/2:(ih-ih/{z})*{BROLL_CY},scale={W}:{H}:flags=lanczos,setsar=1,'
-                  f'tpad=stop_duration=0.2:stop_mode=clone,trim=0:{d:.4f}[v{i}]')
+        f = (f'[{i}:v]setpts=PTS-STARTPTS,fps={FPS},'
+             f'crop=iw/{z}:ih/{z}:(iw-iw/{z})/2:(ih-ih/{z})*{BROLL_CY},scale={W}:{H}:flags=lanczos,setsar=1')
+        if rev:
+            f += ',reverse'
+        if sp > 1.0:
+            f += (f',setpts=PTS*{sp:.4f},minterpolate=fps={FPS}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1')
+        f += f',tpad=stop_duration=0.3:stop_mode=clone,trim=0:{d:.4f},setpts=PTS-STARTPTS[v{i}]'
+        fl.append(f)
+        print(f'   {name} {spec} {d:.2f}s жылдамдық {1 / sp:.2f}x')
         parts.append(f'[v{i}]')
     fc = ';'.join(fl) + ';' + ''.join(parts) + f'concat=n={len(parts)}:v=1:a=0[v]'
     out = f'{B}/{key}_video.mp4'
@@ -701,7 +708,7 @@ def hook_events(phrases, words, end_t):
     sizes = []
     for t, _, _ in phrases:
         size = HOOK_FONT_MAX
-        while d.textlength(t, font=font(size, 'Black')) > maxw:
+        while max(d.textlength(x, font=font(size, 'Black')) for x in t.split('\\N')) > maxw:
             size -= 2
         sizes.append(size)
     # libass өлшемі = ascent+descent биіктігі; PIL өлшемі = em. Сондықтан түрлендіреміз
