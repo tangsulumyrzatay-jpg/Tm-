@@ -34,7 +34,7 @@ def build(edit, S, events, out_wav, sections=None):
     fx = np.zeros(n)
     for t, k in events:
         s = sfx.KIND[k](); i = int(t*SR); j2 = min(n, i+len(s)); fx[i:j2] += s[:j2-i]
-    fx *= 10**(-20/20)
+    fx *= 10**(-9/20)   # v5: SFX 11 дБ қаттырақ (бұрын естілмеді)
     mix = vo + m + fx
     fe = int(0.25*SR); mix[-fe:] *= np.linspace(1, 0, fe)   # соңғы 0,25 с жұмсақ fade
     pk = np.abs(mix).max()

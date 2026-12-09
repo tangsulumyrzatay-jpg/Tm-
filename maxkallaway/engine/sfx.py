@@ -11,7 +11,8 @@ def pop():
     return np.sin(2*np.pi*np.cumsum(f)/SR) * np.exp(-t*45) * 0.5
 def click():
     t = _t(0.03)
-    return (np.sin(2*np.pi*1800*t)*np.exp(-t*260) + 0.3*R.standard_normal(len(t))*np.exp(-t*500)) * 0.45
+    x = np.sin(2*np.pi*1800*t)*np.exp(-t*260) + 0.3*R.standard_normal(len(t))*np.exp(-t*500)
+    return x/np.abs(x).max()*0.35
 def ding(): return _bell(1318.5, 1.0, 4.5, 1.2, 2.8) * 0.35
 def whoosh(d=0.38):
     n = int(d*SR); x = R.standard_normal(n); out = np.zeros(n); hop = 480
@@ -19,7 +20,7 @@ def whoosh(d=0.38):
         u = i/n; fc = 500 + 2600*u
         sos = butter(2, [fc*0.7, fc*1.3], 'bp', fs=SR, output='sos'); out[i:i+hop] = sosfilt(sos, x[max(0, i-2000):i+hop])[-len(out[i:i+hop]):]
     env = np.sin(np.pi*np.linspace(0, 1, n))**2
-    return out*env/np.abs(out).max()*0.22
+    return out*env/np.abs(out).max()*0.45
 def kaching():
     s = np.zeros(int(0.9*SR))
     for dt, f in ((0.0, 2093.0), (0.07, 2637.0)):
@@ -53,4 +54,23 @@ def chime():   # финал: қоңырау аккорды + сылдырмақ
         b = _bell(f, 1.8, 2.2, 1.4, 3.5); s[:len(b)] += b
     j = jingle(0.6); s[:len(j)] += j*2.0
     return s/np.abs(s).max()*0.32
-KIND = dict(num=num, success=success, chime=chime, pop=pop, click=click, ding=ding, whoosh=whoosh, kaching=kaching, sparkle=sparkle, jingle=jingle)
+def impact():   # хук шыққанда: жұмсақ төмен соққы
+    t = _t(0.7); f = 38 + 70*np.exp(-t*18)
+    s = np.sin(2*np.pi*np.cumsum(f)/SR)*np.exp(-t*5.5)
+    nz = sosfilt(butter(2, 1800, 'lp', fs=SR, output='sos'), R.standard_normal(len(t)))*np.exp(-t*30)*0.35
+    x = s + nz; return x/np.abs(x).max()*0.55
+def riser(d=1.1):   # хукқа дейін көтерілу
+    n = int(d*SR); x = R.standard_normal(n); out = np.zeros(n); hop = 480
+    for i in range(0, n, hop):
+        fc = 400 + 5000*(i/n)**2; sos = butter(2, [fc*0.75, fc*1.25], 'bp', fs=SR, output='sos')
+        seg = sosfilt(sos, x[max(0, i-2000):i+hop]); out[i:i+hop] = seg[-len(out[i:i+hop]):]
+    out *= np.linspace(0, 1, n)**2; return out/np.abs(out).max()*0.25
+def ping():   # Instagram/TikTok: хабарлама
+    s = np.zeros(int(0.6*SR))
+    for dt, f in ((0, 1760.0), (0.09, 2349.3)):
+        b = _bell(f, 0.5, 10, 0.6, 2.0); i = int(dt*SR); s[i:i+len(b)] += b[:len(s)-i]
+    return s/np.abs(s).max()*0.4
+def tick():   # мәтін шыққанда: ағаш блок
+    t = _t(0.08); x = np.sin(2*np.pi*1250*t)*np.exp(-t*70) + 0.5*np.sin(2*np.pi*2600*t)*np.exp(-t*120)
+    return x/np.abs(x).max()*0.4
+KIND = dict(impact=impact, riser=riser, ping=ping, tick=tick, num=num, success=success, chime=chime, pop=pop, click=click, ding=ding, whoosh=whoosh, kaching=kaching, sparkle=sparkle, jingle=jingle)

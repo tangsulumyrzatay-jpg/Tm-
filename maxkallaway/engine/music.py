@@ -148,7 +148,7 @@ def _track(n_bars, bpm, beats_per_bar, chords, mel, style, rng):
         t = b*bar; ch = chords[b % len(chords)]
         if style == 'hook':      # драйв: 4/4 kick, clap 2&4, offbeat hat, 8-лік октава бас, арпеджио
             for q in range(4):
-                add('drum', kick, t+q*beat, 1.0); add('drum', hat, t+(q+.5)*beat, 0.35)
+                add('drum', kick, t+q*beat, 1.0); add('drum', hat, t+(q+.5)*beat, 0.35); add('drum', hat, t+(q+.25)*beat, 0.12); add('drum', hat, t+(q+.75)*beat, 0.12)
                 if q in (1, 3): add('drum', _clap(rng), t+q*beat, 0.45)
             for e in range(8): add('bass', _bass(note(ROOT[ch] + (12 if e % 2 else 0)), beat*0.55), t+e*beat/2, 0.75)
             for e in range(16): add('keys', _arp_pluck(note(CH[ch][e % 3] + 24 + (12 if e % 4 == 3 else 0)), beat*0.4), t+e*beat/4, 0.28)
@@ -157,7 +157,7 @@ def _track(n_bars, bpm, beats_per_bar, chords, mel, style, rng):
             for q in range(4):
                 if q in (0, 2): add('drum', kick, t+q*beat, 0.8)
                 if q in (1, 3): add('drum', _clap(rng), t+q*beat, 0.3)
-                add('drum', hat, t+(q+.5)*beat, 0.2)
+                add('drum', hat, t+(q+.5)*beat, 0.25); add('drum', hat, t+(q+.25)*beat, 0.1); add('drum', hat, t+(q+.75)*beat, 0.1)
                 [add('keys', _epiano(note(m+12), beat*0.6), t+(q+.5)*beat, 0.22) for m in CH[ch]]
             for q in (0, 1, 2, 3): add('bass', _bass(note(ROOT[ch] + (7 if q % 2 else 0)), beat*0.9), t+q*beat, 0.75)
         else:                    # cta 3/4: вальс бас + аккорд, соңғы аккорд созылады
@@ -186,13 +186,14 @@ WISH = [[(2,67,.5),(2.5,67,.5)], [(0,69,1),(1,74,1),(2,71,1)], [(0,72,3)], []]
 WISH_CTA = [[(0,67,.5),(.5,67,.5),(1,69,1),(2,74,1)], [(0,71,.5),(.5,72,2.5)], []]
 def make_v4(dur, a_end, b_end, seed=21):
     rng = np.random.default_rng(seed); np.random.seed(seed)
-    secs = [('hook', 0.0, a_end, 128.0, 4, ['Am', 'F', 'C', 'G'], [[]]),
-            ('body', a_end, b_end, None, 4, ['C', 'C', 'C', 'C', 'F', 'C', 'D7', 'G', 'G7', 'C'], JB10),
-            ('cta', b_end, dur, 120.0, 3, ['Dm7', 'C', 'C'], WISH_CTA)]
+    # v5: жылдамырақ — хук 150, боди ≈149 (12 такт: интро + Jingle Bells 10 + аутро), CTA 140
+    secs = [('hook', 0.0, a_end, 150.0, 4, ['Am', 'F', 'C', 'G'], [[]]),
+            ('body', a_end, b_end, None, 4, ['C', 'C', 'C', 'C', 'C', 'F', 'C', 'D7', 'G', 'G7', 'C', 'C'], [[]] + JB10 + [[]]),
+            ('cta', b_end, dur, 140.0, 3, ['Dm7', 'C', 'C', 'C'], WISH_CTA)]
     out = np.zeros(int(dur*SR)); info = {}
     for name, t0, t1, bpm, bpb, chords, mel in secs:
         L = t1 - t0
-        if bpm is None: bpm = 4*10*60/L                     # боди: дәл 10 такт
+        if bpm is None: bpm = 4*12*60/L                     # боди: дәл 12 такт
         bar = 60/bpm*bpb; nb = int(np.ceil(L/bar))
         tr = _track(nb, bpm, bpb, chords, mel, name, rng)
         i0 = int(t0*SR); seg = tr[:min(len(tr), len(out)-i0)]

@@ -293,6 +293,12 @@ def main(edit, S, out_mp4, test_frames=None):
     sfx_ev = [e for e in sfx_ev if not (e[1] == 'pop' and abs(e[0] - t_sm) < 0.01)]   # pill: тек «num»
     sfx_ev += [(w_end('достар!'), 'pop'), (w_end('оңай'), 'pop'), (w_end('қатысасыз'), 'success'),
                (sh('алыңыз') - 0.05, 'chime')]
+    # v5: қосымша SFX — хукқа riser+impact, IG/TikTok хабарлама, карточка мәтіндеріне tick, сыйлықтарға sparkle
+    sfx_ev = [e for e in sfx_ev if not (e[1] == 'pop' and (abs(e[0] - t_big) < 0.01 or abs(e[0] - sh('Instagram')) < 0.01 or abs(e[0] - sh('TikTok')) < 0.01))]
+    sfx_ev += [(t_big - 1.1, 'riser'), (t_big, 'impact'), (sh('Instagram'), 'ping'), (sh('TikTok'), 'ping'),
+               (sh('жоғары'), 'tick'), (sh('сауда'), 'tick'), (sh('ойынына'), 'tick'), (sh('автоматты'), 'tick'),
+               (w_end('сыйлықтар'), 'sparkle'), (sh('бағыңызды'), 'tick')]
+    sfx_ev.sort()
     sfx_ev.sort()
     logo = top_logo(f'{S}/logo_v3.png'); logo_xy = (540 - logo.width // 2, 250)
     grad = bottom_gradient()
