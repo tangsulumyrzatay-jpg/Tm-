@@ -7,7 +7,7 @@ def loud(path):
     r = subprocess.run(['ffmpeg', '-hide_banner', '-i', path, '-af', 'ebur128=peak=true', '-f', 'null', '-'], capture_output=True, text=True).stderr
     I = float(r.split('Integrated loudness:')[1].split('I:')[1].split('LUFS')[0]); P = float(r.split('True peak:')[1].split('Peak:')[1].split('dBFS')[0])
     return I, P
-def build(edit, S, events, out_wav):
+def build(edit, S, events, out_wav, sections=None):
     E = tl.load(edit); T = tl.TL(E)
     n = int(np.ceil(T.dur*SR)); v = np.zeros(n); raw = np.zeros(n)
     for p in T.pieces:
@@ -27,9 +27,10 @@ def build(edit, S, events, out_wav):
     ln = f"loudnorm=I=-14:TP=-1.5:LRA=9:measured_I={j['input_i']}:measured_TP={j['input_tp']}:measured_LRA={j['input_lra']}:measured_thresh={j['input_thresh']}:offset={j['target_offset']}:linear=true"
     subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', f'{S}/mix_voice_c.wav', '-af', ln + ',aresample=48000', f'{S}/mix_voice.wav'], check=True)
     vo, _ = sf.read(f'{S}/mix_voice.wav'); vo = np.pad(vo, (0, max(0, n-len(vo))))[:n]
-    m = music.make(T.dur)
+    if sections: m, minfo = music.make_v3(T.dur, *sections); print('music', minfo, flush=True)
+    else: m = music.make(T.dur)
     m = np.pad(m, (0, max(0, n - len(m))))[:n]
-    m = m * 10**((-31 - lufs_np(m)) / 20)       # музыка ≈ -31 LUFS (дауыстан ~17 дБ төмен)
+    m = m * 10**((-30 - lufs_np(m)) / 20)       # музыка ≈ -30 LUFS (дауыстан ~16 дБ төмен)
     fx = np.zeros(n)
     for t, k in events:
         s = sfx.KIND[k](); i = int(t*SR); j2 = min(n, i+len(s)); fx[i:j2] += s[:j2-i]

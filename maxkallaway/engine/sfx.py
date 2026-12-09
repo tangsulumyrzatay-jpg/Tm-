@@ -1,13 +1,40 @@
-# Жұмсақ SFX (синтез): pop, click, ding. Жарқыл/whoosh жоқ.
+# Жұмсақ SFX (синтез): pop, click, ding, whoosh, kaching, sparkle, jingle. Жарқыл/шок дыбыстар жоқ.
 import numpy as np
+from scipy.signal import butter, sosfilt
 SR = 48000
+R = np.random.default_rng(3)
+def _t(d): return np.arange(int(d*SR))/SR
+def _bell(f, d, dec, idx=1.5, ratio=3.5):
+    t = _t(d); return np.sin(2*np.pi*f*t + idx*np.exp(-t*8)*np.sin(2*np.pi*f*ratio*t)) * np.exp(-t*dec)
 def pop():
-    t = np.arange(int(0.09*SR))/SR; f = 520 + 380*(1-np.exp(-t*60))
+    t = _t(0.09); f = 520 + 380*(1-np.exp(-t*60))
     return np.sin(2*np.pi*np.cumsum(f)/SR) * np.exp(-t*45) * 0.5
 def click():
-    t = np.arange(int(0.03*SR))/SR
-    return (np.sin(2*np.pi*1800*t)*np.exp(-t*260) + 0.3*np.random.default_rng(1).standard_normal(len(t))*np.exp(-t*500)) * 0.45
-def ding():
-    t = np.arange(int(1.0*SR))/SR; f = 1318.5
-    return (np.sin(2*np.pi*f*t + 1.2*np.exp(-t*8)*np.sin(2*np.pi*f*2.8*t)) * np.exp(-t*4.5)) * 0.35
-KIND = dict(pop=pop, click=click, ding=ding)
+    t = _t(0.03)
+    return (np.sin(2*np.pi*1800*t)*np.exp(-t*260) + 0.3*R.standard_normal(len(t))*np.exp(-t*500)) * 0.45
+def ding(): return _bell(1318.5, 1.0, 4.5, 1.2, 2.8) * 0.35
+def whoosh(d=0.38):
+    n = int(d*SR); x = R.standard_normal(n); out = np.zeros(n); hop = 480
+    for i in range(0, n, hop):
+        u = i/n; fc = 500 + 2600*u
+        sos = butter(2, [fc*0.7, fc*1.3], 'bp', fs=SR, output='sos'); out[i:i+hop] = sosfilt(sos, x[max(0, i-2000):i+hop])[-len(out[i:i+hop]):]
+    env = np.sin(np.pi*np.linspace(0, 1, n))**2
+    return out*env/np.abs(out).max()*0.22
+def kaching():
+    s = np.zeros(int(0.9*SR))
+    for dt, f in ((0.0, 2093.0), (0.07, 2637.0)):
+        b = _bell(f, 0.8, 6, 2.0, 2.76); i = int(dt*SR); s[i:i+len(b)] += b[:len(s)-i]
+    nz = R.standard_normal(int(0.05*SR)) * np.exp(-_t(0.05)*90); s[:len(nz)] += sosfilt(butter(2, 3000, 'hp', fs=SR, output='sos'), nz)*0.5
+    return s/np.abs(s).max()*0.4
+def sparkle():
+    s = np.zeros(int(1.0*SR)); notes = [2093, 2349, 2637, 3136, 3520, 4186, 3136, 4186]
+    for k, f in enumerate(notes):
+        b = _bell(f, 0.5, 9, 1.0, 3.0)*(0.6+0.4*R.random()); i = int((k*0.055 + R.normal(0, 0.006))*SR); i = max(0, i); s[i:i+len(b)] += b[:len(s)-i]
+    return s/np.abs(s).max()*0.28
+def jingle(d=0.55):
+    n = int(d*SR); s = np.zeros(n); hp = butter(4, [5000, 11000], 'bp', fs=SR, output='sos')
+    for _ in range(45):
+        i = int(R.random()**1.6*(n-3000)); L = int(0.03*SR); b = sosfilt(hp, R.standard_normal(L))*np.exp(-_t(0.03)*120)
+        b += 0.4*np.sin(2*np.pi*(6000+3000*R.random())*_t(0.03))*np.exp(-_t(0.03)*150); s[i:i+L] += b[:n-i]
+    s *= np.exp(-np.linspace(0, 3, n)); return s/np.abs(s).max()*0.3
+KIND = dict(pop=pop, click=click, ding=ding, whoosh=whoosh, kaching=kaching, sparkle=sparkle, jingle=jingle)

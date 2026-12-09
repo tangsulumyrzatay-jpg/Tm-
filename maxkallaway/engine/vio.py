@@ -38,3 +38,5 @@ def grade_params(path, cache):
 def grade_vf(gp):
     return (f"colorchannelmixer=rr={gp['r']:.4f}:gg={gp['g']:.4f}:bb={gp['b']:.4f},"
             f"eq=contrast=1.04:saturation=1.07:gamma=1.02")
+# v3: «4K» (~25%: CAS + жеңіл unsharp) және «Улучшение» (~25%: vibrance + контраст) сүзгілері, тек видео қабатына
+ENHANCE = ',cas=strength=0.35,unsharp=5:5:0.3:5:5:0,vibrance=intensity=0.15,eq=contrast=1.05:gamma=0.99'

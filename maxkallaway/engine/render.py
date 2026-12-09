@@ -1,7 +1,7 @@
 # Reels рендері (v2): cam/VO кесінділер, хук (адам маскасының артында), сөзден-сөзге субтитр (Soyuz Grotesk),
 # дүкен кадры үстіндегі ақ/қызыл карточкалар, тұрақты логотип, астыңғы қара градиент.
 # Тек таза кесу; кадр зумы тұрақты (1,0 / 1,2); экрандағы сөз = сөз уақыты + TEXT_DELAY.
-import sys, os, math, subprocess, numpy as np
+import sys, os, re, math, subprocess, numpy as np
 sys.path.insert(0, os.path.dirname(__file__))
 import timeline as tl, vio, audio
 from PIL import Image, ImageDraw, ImageFont
@@ -10,7 +10,7 @@ W, H, FPS = 1080, 1920, 30
 SAFE = (96, 232, 984, 1393)
 RED = (208, 40, 36); GOLD = (255, 193, 37); BLACK = (17, 17, 17); WHITE = (255, 255, 255); GREY = (120, 120, 120)
 
-FILES = {'Inter': 'Inter.ttf', 'PlayfairItalic': 'PlayfairItalic.ttf', 'Soyuz': 'SoyuzGrotesk.otf'}
+FILES = {'Inter': 'Inter.ttf', 'PlayfairItalic': 'PlayfairItalic.ttf', 'Soyuz': 'SoyuzGrotesk.otf', 'Montserrat': 'MontserratBlack.otf'}
 class Fonts:
     def __init__(self, d): self.d = d; self.c = {}
     def get(self, fam, size, var=None):
@@ -185,8 +185,7 @@ def scene_ticket(F, s, sh, A):
     d.text((330, 300), '6 – 25 ЖЕЛТОҚСАН', font=F.get('Inter', 44, 'Bold'), fill=WHITE, anchor='mm')
     g = gift(150); a = np.asarray(g).copy(); m = a[..., 3] > 0; a[m, :3] = 255; tk.alpha_composite(Image.fromarray(a), (682, 165))
     t_b = sh('бағыңызды')
-    els = [El(tk, 110, 390, s), El(card(190, 905, 700, 200), 190, 905, t_b),
-           text_el(F, 'PlayfairItalic', 'Bold Italic', 130, 'бағыңызды', BLACK, t_b, 540, 1050, maxw=640)]
+    els = [El(tk, 110, 390, s)]   # v3: «бағыңызды» карточкасы алынды
     return els, [(s, 'pop')]
 
 SCENE_FN = dict(rules=scene_rules, receipt=scene_receipt, profile=scene_profile, check=scene_check, prizes=scene_prizes, ticket=scene_ticket)
@@ -203,7 +202,9 @@ def subtitle_groups(T, E, F):
     for gi, g in enumerate(groups):
         items = []
         for w in g:
-            f = F.get(SUB['fam'], SUB['key'] if w['key'] else SUB['size'])
+            sz = SUB['key'] if w['key'] else SUB['size']
+            # Soyuz-да латын бас әріптері жоқ (unicase) → латын сөздері Montserrat Black-пен (SANROOM, Instagram, TikTok, Ariston)
+            f = F.get('Montserrat', int(sz * 0.9)) if re.search('[A-Za-z]', w['text']) else F.get(SUB['fam'], sz)
             im, off, adv = sprite(w['text'], f, GOLD if w['key'] else WHITE, SUB['stroke'], BLACK)
             items.append(dict(w=w, im=im, off=off, adv=adv, sp=f.getlength(' ')))
         lines, line, lw = [], [], 0
@@ -239,9 +240,9 @@ def bottom_gradient(y0=1000, amax=0.8):
     g = np.zeros((H, W, 4), np.uint8); g[..., 3] = (a * 255).astype(np.uint8)
     return Image.fromarray(g, 'RGBA')
 
-def top_logo(path, w=270):
-    lg = Image.open(path).convert('RGBA'); lg = lg.crop(lg.getbbox()); lg = lg.resize((w, int(lg.height * w / lg.width)), Image.LANCZOS)
-    c = rrect((w + 44, lg.height + 30), 22, WHITE); c.alpha_composite(lg, (22, 15)); return c
+def top_logo(path, w=300):
+    lg = Image.open(path).convert('RGBA'); lg = lg.crop(lg.getbbox())
+    return lg.resize((w, int(lg.height * w / lg.width)), Image.LANCZOS)   # v3: фонсыз
 
 # ───────────────────────── негізгі ─────────────────────────
 def main(edit, S, out_mp4, test_frames=None):
@@ -271,13 +272,18 @@ def main(edit, S, out_mp4, test_frames=None):
     pill_f = F.get('Inter', 42, 'ExtraBold'); pw = int(pill_f.getlength(H_['small'])) + 60
     pill = rrect((pw, 70), 35, RED); ImageDraw.Draw(pill).text((pw // 2, 35), H_['small'], font=pill_f, fill=WHITE, anchor='mm')
     hook.append(El(pill, 540 - pw / 2, 364, t_sm))
-    sfx_ev += [(t_big, 'pop')]
-    logo = top_logo(f'{S}/logo_hq.png'); logo_xy = (540 - logo.width // 2, 236)
+    sfx_ev += [(t_big, 'pop'), (t_it, 'jingle'), (t_sm, 'pop'), (sh('50 000'), 'kaching'), (sh('Жаңа'), 'jingle')]
+    for i, sc in enumerate(scenes):
+        if sc['kind'] != 'broll': continue
+        if E.SCENES[i][0] == ('IMG_3062', 12.97): sfx_ev.append((sh('жүлделеріміз'), 'sparkle'))
+        else: sfx_ev.append((max(0, sc['T0'] - 0.12), 'whoosh'))
+    prize_T = T.out('IMG_3062', 12.97)
+    logo = top_logo(f'{S}/logo_v3.png'); logo_xy = (540 - logo.width // 2, 250)
     grad = bottom_gradient()
     subs = subtitle_groups(T, E, F)
     wav = out_mp4 + '.wav'
     if test_frames is None:
-        info = audio.build(edit, S, sfx_ev, wav); print('audio', info, flush=True)
+        info = audio.build(edit, S, sfx_ev, wav, sections=(vo_T0, prize_T)); print('audio', info, flush=True)
     segs = []
     for p in T.pieces:
         if p['kind'] == 'cam': segs.append(dict(kind='cam', clip=p['clip'], a=p['a'], T0=p['T0'], T1=p['T1'], zoom=p['zoom']))
@@ -299,7 +305,7 @@ def main(edit, S, out_mp4, test_frames=None):
         if cur is not sg or test_frames is not None:
             c = sg['clip']; src = f"{S}/{E.SRC.get(c, 'dl2')}/{c}.MOV"
             gp = vio.grade_params(src, f'{S}/grade/{c}.json')
-            vf = vio.geom(sg['zoom'], E.CROP_Y.get(c, 0.42)) + ',' + vio.grade_vf(gp)
+            vf = vio.geom(sg['zoom'], E.CROP_Y.get(c, 0.42)) + ',' + vio.grade_vf(gp) + vio.ENHANCE
             if sg['kind'] == 'anim': vf += ',eq=brightness=-0.06:saturation=0.9'   # карточка алдыңғы планда оқылу үшін фон сәл күңгірт
             off = Tm - sg['T0'] if test_frames is not None else 0
             gen = vio.raw_frames(src, sg['a'] + off, sg['T1'] - sg['T0'] - off + 0.2, vf); cur = sg; last = None
