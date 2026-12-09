@@ -16,8 +16,10 @@ for p in T.pieces:
         k = f0 + i
         if k / vio.FPS < t0 - 0.1: continue
         if i % 2 == 0 or k + 1 >= int(p['T1'] * vio.FPS):
+            fp = f'{out}/{k:05d}.png'
+            if os.path.exists(fp): prev = (k, np.asarray(Image.open(fp))); continue
             m = (mask.mask(f'{S}/models/birefnet_lite.onnx', fr) * 255).astype(np.uint8)
-            Image.fromarray(m).save(f'{out}/{k:05d}.png')
+            Image.fromarray(m).save(fp)
             if prev is not None and k - prev[0] == 2:
                 Image.fromarray(((prev[1].astype(np.uint16) + m) // 2).astype(np.uint8)).save(f'{out}/{k-1:05d}.png')
             prev = (k, m); print(k, flush=True)

@@ -1,4 +1,5 @@
-# Reels рендері: cam/VO кесінділер, хук (адам маскасының артында), сөзден-сөзге субтитр, ақ/қызыл UI сахналары.
+# Reels рендері (v2): cam/VO кесінділер, хук (адам маскасының артында), сөзден-сөзге субтитр (Soyuz Grotesk),
+# дүкен кадры үстіндегі ақ/қызыл карточкалар, тұрақты логотип, астыңғы қара градиент.
 # Тек таза кесу; кадр зумы тұрақты (1,0 / 1,2); экрандағы сөз = сөз уақыты + TEXT_DELAY.
 import sys, os, math, subprocess, numpy as np
 sys.path.insert(0, os.path.dirname(__file__))
@@ -9,13 +10,15 @@ W, H, FPS = 1080, 1920, 30
 SAFE = (96, 232, 984, 1393)
 RED = (208, 40, 36); GOLD = (255, 193, 37); BLACK = (17, 17, 17); WHITE = (255, 255, 255); GREY = (120, 120, 120)
 
+FILES = {'Inter': 'Inter.ttf', 'PlayfairItalic': 'PlayfairItalic.ttf', 'Soyuz': 'SoyuzGrotesk.otf'}
 class Fonts:
     def __init__(self, d): self.d = d; self.c = {}
-    def get(self, fam, size, var):
+    def get(self, fam, size, var=None):
         k = (fam, size, var)
         if k not in self.c:
-            f = ImageFont.truetype(os.path.join(self.d, fam + '.ttf'), size)
-            f.set_variation_by_name(var); self.c[k] = f
+            f = ImageFont.truetype(os.path.join(self.d, FILES[fam]), size)
+            if var: f.set_variation_by_name(var)
+            self.c[k] = f
         return self.c[k]
 
 def sprite(text, font, fill, stroke=0, sfill=BLACK):
@@ -77,38 +80,40 @@ def rrect(size, r, fill, outline=None, width=0):
     ImageDraw.Draw(im).rounded_rectangle((0, 0, size[0] - 1, size[1] - 1), r, fill=fill, outline=outline, width=width)
     return im
 
-def logo_rgba(path):
-    a = np.asarray(Image.open(path).convert('RGB')).astype(np.float32)
-    alpha = np.clip((255 - a.min(2)) * 1.6, 0, 255)
-    rgb = np.where(alpha[..., None] > 0, (a - (255 - alpha[..., None])) / np.maximum(alpha[..., None] / 255, 1e-3), 0)
-    out = np.dstack([np.clip(rgb, 0, 255), alpha]).astype(np.uint8)
-    im = Image.fromarray(out, 'RGBA'); return im.crop(im.getbbox())
+def card(x, y, w, h, r=40):
+    return rrect((w, h), r, WHITE)
 
-# ───────────────────────── сахналар ─────────────────────────
-def scene_rules(F, s, sh):
-    els = [text_el(F, 'Inter', 'Black', 150, 'ҚАТЫСУ', BLACK, sh('Қатысу'), 540, 560),
-           text_el(F, 'Inter', 'Black', 150, 'ШАРТТАРЫ', RED, sh('шарттары'), 540, 740)]
-    els += row_els(F, [('өте', 'PlayfairItalic', 'Bold Italic', 150, BLACK, sh('өте')),
-                       ('оңай', 'PlayfairItalic', 'Bold Italic', 150, BLACK, sh('оңай'))], 940)
-    return (255, 255, 255), els, [(s, 'pop')]
+def rounded_img(path, w, r=28):
+    im = Image.open(path).convert('RGBA'); h = int(im.height * w / im.width)
+    im = im.resize((w, h), Image.LANCZOS)
+    m = Image.new('L', (w, h), 0); ImageDraw.Draw(m).rounded_rectangle((0, 0, w - 1, h - 1), r, fill=255)
+    im.putalpha(m); return im
+
+# ───────────────────────── сахналар (дүкен кадры үстінде карточка) ─────────────────────────
+def scene_rules(F, s, sh, A):
+    els = [El(card(96, 390, 888, 620), 96, 390, s),
+           text_el(F, 'Inter', 'Black', 140, 'ҚАТЫСУ', BLACK, sh('Қатысу'), 540, 575, maxw=800),
+           text_el(F, 'Inter', 'Black', 140, 'ШАРТТАРЫ', RED, sh('шарттары'), 540, 745, maxw=800)]
+    els += row_els(F, [('өте', 'PlayfairItalic', 'Bold Italic', 140, BLACK, sh('өте')),
+                       ('оңай', 'PlayfairItalic', 'Bold Italic', 140, BLACK, sh('оңай'))], 925, maxw=800)
+    return els, [(s, 'pop')]
 
 def scene_receipt(F, s, sh, A):
-    els = []
-    rc = Image.new('RGBA', (740, 820), (0, 0, 0, 0)); d = ImageDraw.Draw(rc)
-    pts = [(0, 0), (740, 0), (740, 780)] + [(740 - i * 37 - (18 if j else 0), 780 + (40 if j else 0)) for i in range(20) for j in (0, 1)][::1] + [(0, 780)]
-    zig = [(0, 0), (740, 0), (740, 780)]
-    for i in range(20): zig += [(740 - i * 37 - 18.5, 815), (740 - (i + 1) * 37, 780)]
-    d.polygon(zig, fill=WHITE, outline=(226, 226, 226))
-    for y in (190, 560):
+    els = []; Y = 390
+    rc = Image.new('RGBA', (740, 740), (0, 0, 0, 0)); d = ImageDraw.Draw(rc)
+    zig = [(0, 0), (740, 0), (740, 700)]
+    for i in range(20): zig += [(740 - i * 37 - 18.5, 735), (740 - (i + 1) * 37, 700)]
+    d.polygon(zig, fill=WHITE)
+    for y in (180, 545):
         for x in range(40, 700, 28): d.line((x, y, x + 14, y), fill=(200, 200, 200), width=3)
-    lg = A['logo'].copy(); lg.thumbnail((440, 140), Image.LANCZOS); rc.alpha_composite(lg, ((740 - lg.width) // 2, 50))
-    els.append(El(rc, 170, 300, s))
-    f = F.get('Inter', 160, 'Black'); w1 = f.getlength('50 000 '); w2 = f.getlength('₸'); x0 = 540 - (w1 + w2) / 2
-    els.append(text_el(F, 'Inter', 'Black', 160, '50 000', RED, sh('50 000'), x=x0, base_y=700))
-    els.append(text_el(F, 'Inter', 'Black', 160, '₸', RED, sh('теңгеден'), x=x0 + w1, base_y=700))
-    els.append(text_el(F, 'PlayfairItalic', 'Bold Italic', 130, 'жоғары', BLACK, sh('жоғары'), 540, 830))
-    els += row_els(F, [('сауда', 'Inter', 'Bold', 78, BLACK, sh('сауда')), ('жасау', 'Inter', 'Bold', 78, BLACK, sh('жасау'))], 1000)
-    return (241, 241, 241), els, [(s, 'pop')]
+    lg = A['logo'].copy(); lg.thumbnail((400, 120), Image.LANCZOS); rc.alpha_composite(lg, ((740 - lg.width) // 2, 40))
+    els.append(El(rc, 170, Y, s))
+    f = F.get('Inter', 150, 'Black'); w1 = f.getlength('50 000 '); w2 = f.getlength('₸'); x0 = 540 - (w1 + w2) / 2
+    els.append(text_el(F, 'Inter', 'Black', 150, '50 000', RED, sh('50 000'), x=x0, base_y=Y + 365))
+    els.append(text_el(F, 'Inter', 'Black', 150, '₸', RED, sh('теңгеден'), x=x0 + w1, base_y=Y + 365))
+    els.append(text_el(F, 'PlayfairItalic', 'Bold Italic', 120, 'жоғары', BLACK, sh('жоғары'), 540, Y + 495))
+    els += row_els(F, [('сауда', 'Inter', 'Bold', 74, BLACK, sh('сауда')), ('жасау', 'Inter', 'Bold', 74, BLACK, sh('жасау'))], Y + 645)
+    return els, [(s, 'pop')]
 
 def ig_glyph(sz, col):
     im = Image.new('RGBA', (sz, sz), (0, 0, 0, 0)); d = ImageDraw.Draw(im); w = max(3, sz // 11)
@@ -116,53 +121,48 @@ def ig_glyph(sz, col):
     c = sz // 2; r = sz // 5; d.ellipse((c - r, c - r, c + r, c + r), outline=col, width=w)
     d.ellipse((sz - w * 3.4, w * 2.2, sz - w * 2.2, w * 3.4), fill=col); return im
 
+def chip(F, text, fg, bg, glyph=None):
+    f = F.get('Inter', 40, 'Bold'); gw = 52 if glyph else 0
+    w = int(f.getlength(text)) + 56 + gw; c = rrect((w, 68), 34, bg)
+    if glyph: c.alpha_composite(ig_glyph(40, fg), (24, 14))
+    ImageDraw.Draw(c).text((28 + gw, 34), text, font=f, fill=fg, anchor='lm'); return c
+
 def scene_profile(F, s, sh, A):
-    els = []
-    hdr = Image.new('RGBA', (W, 620), (0, 0, 0, 0)); d = ImageDraw.Draw(hdr)
-    d.text((540, 60), 'sanroom.kz_2', font=F.get('Inter', 62, 'Bold'), fill=BLACK, anchor='mm')
-    cx, cy, R = 250, 270, 145
-    d.ellipse((cx - R, cy - R, cx + R, cy + R), outline=RED, width=10)
-    d.ellipse((cx - R + 18, cy - R + 18, cx + R - 18, cy + R - 18), fill=WHITE, outline=(230, 230, 230), width=2)
-    lg = A['logo_s'].copy(); lg.thumbnail((175, 175), Image.LANCZOS); hdr.alpha_composite(lg, (cx - lg.width // 2, cy - lg.height // 2))
-    for x, n, l in ((530, '349', 'жазба'), (722, '2 558', 'жазылушы'), (900, '3', 'жазылым')):
-        d.text((x, cy - 28), n, font=F.get('Inter', 60, 'Bold'), fill=BLACK, anchor='mm')
-        d.text((x, cy + 34), l, font=F.get('Inter', 32, 'Regular'), fill=GREY, anchor='mm')
-    d.text((105, 475), 'Сантехника Мебель Ванна', font=F.get('Inter', 46, 'SemiBold'), fill=BLACK, anchor='lm')
-    d.text((105, 535), 'Шымкент · Айтеке би 19/3', font=F.get('Inter', 38, 'Regular'), fill=GREY, anchor='lm')
-    els.append(El(hdr, 0, 232, s, pop=False))
-    ch = rrect((420, 116), 32, WHITE, RED, 5); g = ig_glyph(64, RED); ch.alpha_composite(g, (34, 26))
-    ImageDraw.Draw(ch).text((242, 58), 'Instagram', font=F.get('Inter', 48, 'Bold'), fill=RED, anchor='mm')
-    els.append(El(ch, 105, 850, sh('Instagram')))
-    ch = rrect((420, 116), 32, BLACK); ImageDraw.Draw(ch).text((210, 58), 'TikTok', font=F.get('Inter', 48, 'Bold'), fill=WHITE, anchor='mm')
-    els.append(El(ch, 555, 850, sh('TikTok')))
-    t_b = sh('тіркелу'); t_c = t_b + 0.45
-    b1 = rrect((870, 120), 28, RED); ImageDraw.Draw(b1).text((435, 60), 'Тіркелу', font=F.get('Inter', 58, 'Bold'), fill=WHITE, anchor='mm')
-    b2 = rrect((870, 120), 28, (236, 236, 236)); ImageDraw.Draw(b2).text((435, 60), '✓ Тіркелдіңіз', font=F.get('Inter', 54, 'Bold'), fill=BLACK, anchor='mm')
-    els.append(El(b1, 105, 1000, t_b, t_end=t_c)); els.append(El(b2, 105, 1000, t_c, pop=False))
-    return (255, 255, 255), els, [(s, 'pop'), (t_c, 'click')]
+    els = []; CW = 888; k = CW / 1320
+    ig = rounded_img(A['card_ig'], CW); tt = rounded_img(A['card_tt'], CW)
+    t_ig, t_tt, t_b = sh('Instagram'), sh('TikTok'), sh('тіркелу')
+    els += [El(chip(F, 'Instagram', WHITE, RED, True), 96, 400, t_ig), El(ig, 96, 482, t_ig)]
+    y_tt = 482 + ig.height + 50
+    els += [El(chip(F, 'TikTok', WHITE, BLACK), 96, y_tt - 82, t_tt), El(tt, 96, y_tt, t_tt)]
+    ev = [(t_ig, 'pop'), (t_tt, 'pop')]
+    for (x0, y0, x1, y1), Y0, r, t in (((803, 64, 1283, 159), 482, 18, t_b + 0.35), ((1008, 88, 1271, 183), y_tt, 47, t_b + 0.75)):
+        w, h = int((x1 - x0) * k) + 2, int((y1 - y0) * k) + 2
+        b = rrect((w, h), int(r * k), (239, 239, 239))
+        ImageDraw.Draw(b).text((w // 2, h // 2), '✓ Подписки', font=fit(F, 'Inter', 'Bold', '✓ Подписки', w - 24, 34), fill=BLACK, anchor='mm')
+        els.append(El(b, 96 + x0 * k - 1, Y0 + y0 * k - 1, t, pop=False)); ev.append((t, 'click'))
+    return els, ev
 
 class Check(El):
-    def __init__(self, t0, t1):
-        super().__init__(None, 0, 0, t0); self.t1 = t1
+    def __init__(self, t0, t1, cy=545, R0=130):
+        super().__init__(None, 0, 0, t0); self.t1 = t1; self.cy = cy; self.R0 = R0
     def draw(self, base, T):
         if T < self.t: return
-        k = ease((T - self.t) / 0.15); R = int(150 * (0.86 + 0.14 * k)); cx, cy = 540, 520
+        k = ease((T - self.t) / 0.15); R = int(self.R0 * (0.86 + 0.14 * k)); cx, cy = 540, self.cy
         d = ImageDraw.Draw(base); d.ellipse((cx - R, cy - R, cx + R, cy + R), fill=RED)
         if T >= self.t1:
-            p = min(1, (T - self.t1) / 0.3)
-            pts = [(cx - 70, cy + 5), (cx - 18, cy + 58), (cx + 78, cy - 52)]
-            seg1 = min(1, p * 2.2); a, b, c = pts
-            q = (a[0] + (b[0] - a[0]) * seg1, a[1] + (b[1] - a[1]) * seg1); d.line([a, q], fill=WHITE, width=30)
+            p = min(1, (T - self.t1) / 0.3); u = self.R0 / 150
+            a, b, c = [(cx + x * u, cy + y * u) for x, y in ((-70, 5), (-18, 58), (78, -52))]
+            s1 = min(1, p * 2.2); q = (a[0] + (b[0] - a[0]) * s1, a[1] + (b[1] - a[1]) * s1); d.line([a, q], fill=WHITE, width=int(30 * u))
             if p > 0.45:
                 s2 = (p - 0.45) / 0.55; r = (b[0] + (c[0] - b[0]) * s2, b[1] + (c[1] - b[1]) * s2)
-                d.line([b, r], fill=WHITE, width=30); d.ellipse((b[0] - 15, b[1] - 15, b[0] + 15, b[1] + 15), fill=WHITE)
+                d.line([b, r], fill=WHITE, width=int(30 * u)); e = 15 * u; d.ellipse((b[0] - e, b[1] - e, b[0] + e, b[1] + e), fill=WHITE)
 
-def scene_check(F, s, sh):
-    els = [Check(sh('Осымен'), sh('болды'))]
-    els += row_els(F, [('ҰТЫС', 'Inter', 'Black', 104, BLACK, sh('ұтыс', 'IMG_3062')), ('ОЙЫНЫНА', 'Inter', 'Black', 104, BLACK, sh('ойынына'))], 830)
-    els += row_els(F, [('автоматты', 'PlayfairItalic', 'Bold Italic', 120, RED, sh('автоматты')), ('түрде', 'PlayfairItalic', 'Bold Italic', 120, RED, sh('түрде'))], 975)
-    els.append(text_el(F, 'Inter', 'Black', 112, 'ҚАТЫСАСЫЗ', BLACK, sh('қатысасыз'), 540, 1120))
-    return (255, 255, 255), els, [(sh('Осымен'), 'pop'), (sh('болды'), 'ding')]
+def scene_check(F, s, sh, A):
+    els = [El(card(96, 380, 888, 760), 96, 380, sh('Осымен')), Check(sh('Осымен'), sh('болды'))]
+    els += row_els(F, [('ҰТЫС', 'Inter', 'Black', 96, BLACK, sh('ұтыс', 'IMG_3062')), ('ОЙЫНЫНА', 'Inter', 'Black', 96, BLACK, sh('ойынына'))], 820, maxw=800)
+    els += row_els(F, [('автоматты', 'PlayfairItalic', 'Bold Italic', 110, RED, sh('автоматты')), ('түрде', 'PlayfairItalic', 'Bold Italic', 110, RED, sh('түрде'))], 955, maxw=800)
+    els.append(text_el(F, 'Inter', 'Black', 104, 'ҚАТЫСАСЫЗ', BLACK, sh('қатысасыз'), 540, 1085, maxw=800))
+    return els, [(sh('Осымен'), 'pop'), (sh('болды'), 'ding')]
 
 def gift(sz=360):
     im = Image.new('RGBA', (sz, sz), (0, 0, 0, 0)); d = ImageDraw.Draw(im); u = sz / 360
@@ -171,12 +171,12 @@ def gift(sz=360):
     d.ellipse((85*u, 30*u, 180*u, 105*u), outline=GOLD, width=int(18*u)); d.ellipse((180*u, 30*u, 275*u, 105*u), outline=GOLD, width=int(18*u))
     return im
 
-def scene_prizes(F, s, sh):
-    g = gift(380)
-    els = [El(g, 540 - 190, 380, s), text_el(F, 'Inter', 'Black', 140, 'ЖҮЛДЕЛЕРІМІЗ', RED, sh('жүлделеріміз'), 540, 960)]
-    return (255, 255, 255), els, [(s, 'pop')]
+def scene_prizes(F, s, sh, A):
+    els = [El(card(96, 390, 888, 640), 96, 390, s), El(gift(340), 540 - 170, 420, s),
+           text_el(F, 'Inter', 'Black', 130, 'ЖҮЛДЕЛЕРІМІЗ', RED, sh('жүлделеріміз'), 540, 945, maxw=800)]
+    return els, [(s, 'pop')]
 
-def scene_ticket(F, s, sh):
+def scene_ticket(F, s, sh, A):
     tk = Image.new('RGBA', (860, 480), (0, 0, 0, 0)); d = ImageDraw.Draw(tk)
     d.rounded_rectangle((0, 0, 859, 479), 34, fill=RED)
     for x in (0, 859): d.ellipse((x - 42, 240 - 42, x + 42, 240 + 42), fill=(0, 0, 0, 0))
@@ -184,10 +184,15 @@ def scene_ticket(F, s, sh):
     f = fit(F, 'Inter', 'Black', 'ҰТЫС ОЙЫНЫ', 560, 92); d.text((330, 200), 'ҰТЫС ОЙЫНЫ', font=f, fill=WHITE, anchor='mm')
     d.text((330, 300), '6 – 25 ЖЕЛТОҚСАН', font=F.get('Inter', 44, 'Bold'), fill=WHITE, anchor='mm')
     g = gift(150); a = np.asarray(g).copy(); m = a[..., 3] > 0; a[m, :3] = 255; tk.alpha_composite(Image.fromarray(a), (682, 165))
-    els = [El(tk, 110, 360, s), text_el(F, 'PlayfairItalic', 'Bold Italic', 150, 'бағыңызды', BLACK, sh('бағыңызды'), 540, 1060)]
-    return (255, 255, 255), els, [(s, 'pop')]
+    t_b = sh('бағыңызды')
+    els = [El(tk, 110, 390, s), El(card(190, 905, 700, 200), 190, 905, t_b),
+           text_el(F, 'PlayfairItalic', 'Bold Italic', 130, 'бағыңызды', BLACK, t_b, 540, 1050, maxw=640)]
+    return els, [(s, 'pop')]
+
+SCENE_FN = dict(rules=scene_rules, receipt=scene_receipt, profile=scene_profile, check=scene_check, prizes=scene_prizes, ticket=scene_ticket)
 
 # ───────────────────────── субтитр ─────────────────────────
+SUB = dict(fam='Soyuz', size=58, key=68, stroke=4)
 def subtitle_groups(T, E, F):
     groups, cur = [], []
     for i, w in enumerate(T.words):
@@ -198,22 +203,23 @@ def subtitle_groups(T, E, F):
     for gi, g in enumerate(groups):
         items = []
         for w in g:
-            f = F.get('Inter', 92 if w['key'] else 74, 'ExtraBold')
-            im, off, adv = sprite(w['text'], f, GOLD if w['key'] else WHITE, 7, BLACK)
+            f = F.get(SUB['fam'], SUB['key'] if w['key'] else SUB['size'])
+            im, off, adv = sprite(w['text'], f, GOLD if w['key'] else WHITE, SUB['stroke'], BLACK)
             items.append(dict(w=w, im=im, off=off, adv=adv, sp=f.getlength(' ')))
         lines, line, lw = [], [], 0
         for it in items:
             add = it['adv'] + (it['sp'] if line else 0)
-            if line and lw + add > SAFE[2] - SAFE[0] - 20: lines.append(line); line, lw = [], 0; add = it['adv']
+            if line and lw + add > SAFE[2] - SAFE[0] - 40: lines.append(line); line, lw = [], 0; add = it['adv']
             line.append(it); lw += add
         lines.append(line)
-        base = [1318] if len(lines) == 1 else [1215, 1318] if len(lines) == 2 else [1112, 1215, 1318]
+        base = {1: [1318], 2: [1240, 1318], 3: [1162, 1240, 1318]}[len(lines)]
         for li, ln in enumerate(lines):
             tw = sum(i['adv'] for i in ln) + sum(i['sp'] for i in ln[1:]); x = 540 - tw / 2
             for k, it in enumerate(ln):
                 if k: x += it['sp']
                 it['x'] = x + it['off'][0]; it['y'] = base[li] + it['off'][1]; x += it['adv']
                 assert SAFE[0] - 8 <= it['x'] and it['x'] + it['im'].width <= SAFE[2] + 8, it['w']['text']
+                assert it['y'] >= SAFE[1] and it['y'] + it['im'].height <= SAFE[3] + 8, it['w']['text']
         start = g[0]['show']; end = g[-1]['show'] + 1.0
         if gi + 1 < len(groups): end = min(end, groups[gi + 1][0]['show'])
         out.append(dict(items=items, t0=start, t1=min(end, T.dur)))
@@ -227,60 +233,56 @@ def draw_subs(base, subs, Tm):
             if Tm < t: continue
             El(it['im'], it['x'], it['y'], t).draw(base, Tm)
 
+def bottom_gradient(y0=1000, amax=0.8):
+    a = np.zeros((H, W), np.float32); y = np.arange(y0, H); u = (y - y0) / (H - y0)
+    a[y0:] = (u * u * (3 - 2 * u))[:, None] * amax
+    g = np.zeros((H, W, 4), np.uint8); g[..., 3] = (a * 255).astype(np.uint8)
+    return Image.fromarray(g, 'RGBA')
+
+def top_logo(path, w=270):
+    lg = Image.open(path).convert('RGBA'); lg = lg.crop(lg.getbbox()); lg = lg.resize((w, int(lg.height * w / lg.width)), Image.LANCZOS)
+    c = rrect((w + 44, lg.height + 30), 22, WHITE); c.alpha_composite(lg, (22, 15)); return c
+
 # ───────────────────────── негізгі ─────────────────────────
 def main(edit, S, out_mp4, test_frames=None):
     E = tl.load(edit); T = tl.TL(E); F = Fonts(f'{S}/fonts')
-    A = dict(logo=logo_rgba(f'{S}/logo_full.png')); A['logo_s'] = A['logo'].crop((0, 0, int(A['logo'].height * 0.62), A['logo'].height))
+    A = dict(logo=Image.open(f'{S}/logo_hq.png').convert('RGBA'), card_ig=f'{S}/card_ig.jpg', card_tt=f'{S}/card_tt.jpg')
+    A['logo'] = A['logo'].crop(A['logo'].getbbox())
     widx = {}
-    for (c, s, w, k), tw in zip(E.WORDS, T.words): widx.setdefault(w, []).append((c, tw['show']))
-    def sh(word, clip=None):
-        return [t for cc, t in widx[word] if clip is None or cc == clip][0]
-    # VO сахналары
+    for w in T.words: widx.setdefault(w['text'], []).append((w['clip'], w['show']))
+    def sh(word, clip=None): return [t for cc, t in widx[word] if clip is None or cc == clip][0]
     vo_T0 = min(p['T0'] for p in T.pieces if p['kind'] == 'vo'); vo_T1 = max(p['T1'] for p in T.pieces if p['kind'] == 'vo')
     scenes = []
-    for i, (anchor, kind, src, a) in enumerate(E.SCENES):
+    for i, (anchor, kind, name, a, bg, bga) in enumerate(E.SCENES):
         t0 = vo_T0 if i == 0 else T.out(*anchor)
         t1 = T.out(*E.SCENES[i + 1][0]) if i + 1 < len(E.SCENES) else vo_T1
-        scenes.append(dict(kind=kind, src=src, a=a, T0=t0, T1=t1))
+        sc = dict(kind=kind, name=name, T0=t0, T1=t1, clip=name if kind == 'broll' else bg, a=a if kind == 'broll' else bga)
+        scenes.append(sc)
     sfx_ev = []
     for sc in scenes:
-        if sc['kind'] != 'anim': continue
-        s = sc['T0']; n = sc['src']
-        if n == 'rules': r = scene_rules(F, s, sh)
-        elif n == 'receipt': r = scene_receipt(F, s, sh, A)
-        elif n == 'profile': r = scene_profile(F, s, sh, A)
-        elif n == 'check': r = scene_check(F, s, sh)
-        elif n == 'prizes': r = scene_prizes(F, s, sh)
-        elif n == 'ticket': r = scene_ticket(F, s, sh)
-        sc['bg'], sc['els'], ev = r; sfx_ev += ev
+        if sc['kind'] == 'anim':
+            sc['els'], ev = SCENE_FN[sc['name']](F, sc['T0'], sh, A); sfx_ev += ev
     # хук
     H_ = E.HOOK
     t_big = T.out(*H_['big_at']) + E.TEXT_DELAY; t_it = T.out(*H_['italic_at']) + E.TEXT_DELAY; t_sm = T.out(*H_['small_at']) + E.TEXT_DELAY
     hook_end = max(p['T1'] for p in T.pieces if p['clip'] == H_['small_at'][0])
     hook = [text_el(F, 'Inter', 'Black', 140, H_['big'], RED, t_big, 540, 548, maxw=880),
-            text_el(F, 'PlayfairItalic', 'Bold Italic', 165, H_['italic'], BLACK, t_it, 540, 680)]
-    pill_f = F.get('Inter', 50, 'ExtraBold'); pw = int(pill_f.getlength(H_['small'])) + 70
-    pill = rrect((pw, 86), 43, RED); ImageDraw.Draw(pill).text((pw // 2, 43), H_['small'], font=pill_f, fill=WHITE, anchor='mm')
-    hook.append(El(pill, 540 - pw / 2, 348, t_sm))
+            text_el(F, 'PlayfairItalic', 'Bold Italic', 165, H_['italic'], BLACK, t_it, 540, 682)]
+    pill_f = F.get('Inter', 42, 'ExtraBold'); pw = int(pill_f.getlength(H_['small'])) + 60
+    pill = rrect((pw, 70), 35, RED); ImageDraw.Draw(pill).text((pw // 2, 35), H_['small'], font=pill_f, fill=WHITE, anchor='mm')
+    hook.append(El(pill, 540 - pw / 2, 364, t_sm))
     sfx_ev += [(t_big, 'pop')]
-    # CTA логотипі
-    cta = [p for p in T.pieces if p['kind'] == 'cam'][-1]
-    lg = A['logo'].copy(); lg.thumbnail((620, 200), Image.LANCZOS)
-    card = rrect((lg.width + 80, lg.height + 60), 28, WHITE); card.alpha_composite(lg, (40, 30))
-    t_logo = sh('Sanroom', cta['clip'])
-    cta_el = El(card, 540 - card.width / 2, 262, t_logo); sfx_ev.append((t_logo, 'pop'))
+    logo = top_logo(f'{S}/logo_hq.png'); logo_xy = (540 - logo.width // 2, 236)
+    grad = bottom_gradient()
     subs = subtitle_groups(T, E, F)
-    # аудио
     wav = out_mp4 + '.wav'
     if test_frames is None:
         info = audio.build(edit, S, sfx_ev, wav); print('audio', info, flush=True)
-    # видео сегменттері
     segs = []
     for p in T.pieces:
         if p['kind'] == 'cam': segs.append(dict(kind='cam', clip=p['clip'], a=p['a'], T0=p['T0'], T1=p['T1'], zoom=p['zoom']))
     for sc in scenes:
-        if sc['kind'] == 'broll': segs.append(dict(kind='cam', clip=sc['src'], a=sc['a'], T0=sc['T0'], T1=sc['T1'], zoom=1.0))
-        else: segs.append(dict(kind='anim', sc=sc, T0=sc['T0'], T1=sc['T1']))
+        segs.append(dict(kind=sc['kind'], clip=sc['clip'], a=sc['a'], T0=sc['T0'], T1=sc['T1'], zoom=1.0, sc=sc))
     segs.sort(key=lambda s: s['T0'])
     N = int(round(T.dur * FPS))
     frames = range(N) if test_frames is None else test_frames
@@ -294,28 +296,25 @@ def main(edit, S, out_mp4, test_frames=None):
     for k in frames:
         Tm = k / FPS
         sg = next(s for s in segs if s['T0'] - 1e-6 <= Tm < s['T1'] + 1e-6)
-        if sg['kind'] == 'cam':
-            if cur is not sg or (test_frames is not None):
-                c = sg['clip']; src = f"{S}/{E.SRC.get(c, 'dl2')}/{c}.MOV"
-                gp = vio.grade_params(src, f'{S}/grade/{c}.json')
-                vf = vio.geom(sg['zoom'], E.CROP_Y.get(c, 0.42)) + ',' + vio.grade_vf(gp)
-                off = Tm - sg['T0'] if test_frames is not None else 0
-                gen = vio.raw_frames(src, sg['a'] + off, sg['T1'] - sg['T0'] - off + 0.2, vf); cur = sg; last = None
-            fr = next(gen, None)
-            if fr is None: fr = last
-            last = fr
-            base = Image.fromarray(fr).convert('RGBA')
-            if sg['clip'] in (H_['big_at'][0], H_['small_at'][0]) and Tm >= t_big - 0.2 and Tm < hook_end:
-                for e in hook: e.draw(base, Tm)
-                mp = f'{S}/masks/{k:05d}.png'
-                if os.path.exists(mp):
-                    m = Image.open(mp)
-                    base = Image.composite(Image.fromarray(fr).convert('RGBA'), base, m)
-            if sg['clip'] == cta['clip'] and sg['T0'] == cta['T0']: cta_el.draw(base, Tm)
-        else:
-            cur = sg; sc = sg['sc']
-            base = Image.new('RGBA', (W, H), sc['bg'] + (255,))
-            for e in sc['els']: e.draw(base, Tm)
+        if cur is not sg or test_frames is not None:
+            c = sg['clip']; src = f"{S}/{E.SRC.get(c, 'dl2')}/{c}.MOV"
+            gp = vio.grade_params(src, f'{S}/grade/{c}.json')
+            vf = vio.geom(sg['zoom'], E.CROP_Y.get(c, 0.42)) + ',' + vio.grade_vf(gp)
+            if sg['kind'] == 'anim': vf += ',eq=brightness=-0.06:saturation=0.9'   # карточка алдыңғы планда оқылу үшін фон сәл күңгірт
+            off = Tm - sg['T0'] if test_frames is not None else 0
+            gen = vio.raw_frames(src, sg['a'] + off, sg['T1'] - sg['T0'] - off + 0.2, vf); cur = sg; last = None
+        fr = next(gen, None)
+        if fr is None: fr = last
+        last = fr
+        base = Image.fromarray(fr).convert('RGBA')
+        if sg['kind'] == 'cam' and sg['clip'] in (H_['big_at'][0], H_['small_at'][0]) and t_big - 0.2 <= Tm < hook_end:
+            for e in hook: e.draw(base, Tm)
+            mp = f'{S}/masks/{k:05d}.png'
+            if os.path.exists(mp): base = Image.composite(Image.fromarray(fr).convert('RGBA'), base, Image.open(mp))
+        if sg['kind'] == 'anim':
+            for e in sg['sc']['els']: e.draw(base, Tm)
+        base.alpha_composite(grad)
+        base.alpha_composite(logo, logo_xy)
         draw_subs(base, subs, Tm)
         rgb = base.convert('RGB')
         if enc: enc.stdin.write(rgb.tobytes())
