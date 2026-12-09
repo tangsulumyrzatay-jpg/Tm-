@@ -33,6 +33,7 @@ SUB_DELAY = 0.10              # субтитр сөзден +0,1 с кейін
 # ---------------------------------------------------------------- контент
 BSRC = os.path.join(os.path.dirname(ROOT), 'v4', 'src')   # B-roll кадрлары (v4 папкасы)
 BROLL_ZOOM = 1.25             # B-roll тұрақты жақындату: бос қабырға/еден азаяды
+BROLL_CY = 0.08              # сушилкалар кадрдың жоғарғы жағында: жақындату жоғарыдан
 
 CLIPS = {
     'H1': dict(src='1', rng=(0.0, 2.8),
@@ -493,7 +494,7 @@ def render_broll(key, words, length, offset):
         inputs += ['-ss', f'{ss:.3f}', '-t', f'{need + 0.2:.3f}', '-i', src]
         z = BROLL_ZOOM
         fl.append(f'[{i}:v]setpts=(PTS-STARTPTS)*{sp:.4f},fps={FPS},trim=0:{d:.4f},setpts=PTS-STARTPTS,'
-                  f'crop=iw/{z}:ih/{z}:(iw-iw/{z})/2:(ih-ih/{z})*0.55,scale={W}:{H}:flags=lanczos,setsar=1,'
+                  f'crop=iw/{z}:ih/{z}:(iw-iw/{z})/2:(ih-ih/{z})*{BROLL_CY},scale={W}:{H}:flags=lanczos,setsar=1,'
                   f'tpad=stop_duration=0.2:stop_mode=clone,trim=0:{d:.4f}[v{i}]')
         parts.append(f'[v{i}]')
     fc = ';'.join(fl) + ';' + ''.join(parts) + f'concat=n={len(parts)}:v=1:a=0[v]'
@@ -656,6 +657,10 @@ def chunk_words(words):
         c += sum(0.8 for x in ws[:-1] if x['w'].endswith(','))     # қатар ортасында үтір
         c -= 0.4 if ws[-1]['w'].endswith(',') else 0
         return c
+    def glued(a, b):
+        a, b = norm(a['w']), norm(b['w'])
+        return (re.fullmatch(r'[0-9]+', a) and b in ('мың', 'см')) or (a == 'мың' and b == 'теңге')
+
     sents, cur = [], []
     for w in words:
         cur.append(w)
@@ -673,6 +678,8 @@ def chunk_words(words):
             for k in (1, 2, 3):
                 if i - k >= 0 and (k == 1 or fits(sw[i - k:i])):
                     c = best[i - k] + cost(sw[i - k:i])
+                    if i < n and glued(sw[i - 1], sw[i]):          # «85 | мың», «120×56 | см» бөлінбейді
+                        c += 20
                     if c < best[i]:
                         best[i], prev[i] = c, i - k
         seg, i = [], n
